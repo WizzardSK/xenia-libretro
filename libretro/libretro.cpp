@@ -250,6 +250,11 @@ struct retro_audio_sample_multi_callback
 static retro_audio_sample_multi_callback s_audio_multi = {};
 static unsigned s_audio_channels = 2;
 static xe::hid::libretro_hid::LibretroInputDriver *lr_input_driver = nullptr;
+// The devices RetroArch puts in the ports. It sets them right after
+// retro_load_game, before the HID driver exists when the game starts in
+// context_reset (Vulkan), so they are kept here and handed to each new driver
+static unsigned s_port_device[4] = {RETRO_DEVICE_JOYPAD, RETRO_DEVICE_NONE,
+                                    RETRO_DEVICE_NONE, RETRO_DEVICE_NONE};
 static xe::gpu::GraphicsSystem *lr_graphics = nullptr;
 static bool game_loaded = false;
 
@@ -1709,6 +1714,8 @@ static bool xenia_setup_and_launch(const char *path) {
                 std::vector<std::unique_ptr<xe::hid::InputDriver>> v;
                 auto drv = std::make_unique<xe::hid::libretro_hid::LibretroInputDriver>(window, 0);
                 lr_input_driver = drv.get();
+                for (unsigned port = 0; port < 4; ++port)
+                    lr_input_driver->SetPortDevice(port, s_port_device[port]);
                 v.push_back(std::move(drv));
                 return v;
             });
@@ -2048,6 +2055,8 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) {
 }
 
 RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) {
+    if (port < 4)
+        s_port_device[port] = device;
     if (lr_input_driver)
         lr_input_driver->SetPortDevice(port, device);
 }
