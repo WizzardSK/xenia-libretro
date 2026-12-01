@@ -219,6 +219,7 @@ struct xenia_core_state {
     // The running game's title ID, read from its file before it launches
     // (0 when not known): the unlock list and the patches are matched by it
     uint32_t title_id;
+    unsigned port_devices[4];
 
     retro_log_printf_t log_cb;
 };
@@ -1720,6 +1721,12 @@ static bool xenia_setup_and_launch(const char *path) {
             return false;
         }
 
+        if (lr_input_driver) {
+            for (unsigned p = 0; p < 4; ++p) {
+                lr_input_driver->SetPortDevice(p, core_state.port_devices[p]);
+            }
+        }
+
         // Setup only keeps the factories since upstream split it: graphics,
         // audio and the input drivers are made here, as the standalone app
         // does before it launches a title. Without it a title ran with no
@@ -2071,7 +2078,9 @@ RETRO_API void retro_init(void) {
     core_state.output_fps       = 60.0;
     core_state.audio_enabled    = true;
     core_state.pal_mode         = false;
-
+    for (unsigned i = 0; i < 4; ++i) {
+        core_state.port_devices[i] = RETRO_DEVICE_JOYPAD;
+    }
 }
 
 RETRO_API void retro_deinit(void) {
@@ -2108,6 +2117,8 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) {
 }
 
 RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) {
+    if (port < 4)
+        core_state.port_devices[port] = device;
     if (lr_input_driver)
         lr_input_driver->SetPortDevice(port, device);
 }
