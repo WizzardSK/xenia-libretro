@@ -19782,9 +19782,9 @@ struct retro_core_options_v2 options_ga = {
 
 #define CATEGORY_GRAPHICS_LABEL_GL NULL
 #define CATEGORY_GRAPHICS_INFO_0_GL NULL
-#define CATEGORY_VIDEO_LABEL_GL NULL
+#define CATEGORY_VIDEO_LABEL_GL "Axustes de vídeo"
 #define CATEGORY_VIDEO_INFO_0_GL NULL
-#define CATEGORY_AUDIO_LABEL_GL NULL
+#define CATEGORY_AUDIO_LABEL_GL "Configuración de audio"
 #define CATEGORY_AUDIO_INFO_0_GL NULL
 #define CATEGORY_EMULATION_LABEL_GL NULL
 #define CATEGORY_EMULATION_INFO_0_GL NULL
@@ -19800,7 +19800,7 @@ struct retro_core_options_v2 options_ga = {
 #define XENIA_RENDER_TARGET_PATH_LABEL_CAT_GL NULL
 #define XENIA_RENDER_TARGET_PATH_INFO_0_GL NULL
 #define OPTION_VAL_PERFORMANCE_GL "Rendemento"
-#define OPTION_VAL_ACCURACY_GL NULL
+#define OPTION_VAL_ACCURACY_GL "Precisión"
 #define XENIA_DRAW_RESOLUTION_SCALE_LABEL_GL NULL
 #define XENIA_DRAW_RESOLUTION_SCALE_LABEL_CAT_GL NULL
 #define XENIA_DRAW_RESOLUTION_SCALE_INFO_0_GL NULL
@@ -19813,9 +19813,9 @@ struct retro_core_options_v2 options_ga = {
 #define OPTION_VAL_7_GL NULL
 #define OPTION_VAL_8_GL NULL
 #define XENIA_ANISOTROPIC_FILTERING_LABEL_GL "Filtrado anisotrópico"
-#define XENIA_ANISOTROPIC_FILTERING_LABEL_CAT_GL NULL
+#define XENIA_ANISOTROPIC_FILTERING_LABEL_CAT_GL "Anisotrópico"
 #define XENIA_ANISOTROPIC_FILTERING_INFO_0_GL NULL
-#define OPTION_VAL_1_XENIA_ANISOTROPIC_FILTERING_GL NULL
+#define OPTION_VAL_1_XENIA_ANISOTROPIC_FILTERING_GL "Predeterminado (Xogo)"
 #define OPTION_VAL_1_XENIA_ANISOTROPIC_FILTERING_0_GL NULL
 #define OPTION_VAL_4_XENIA_ANISOTROPIC_FILTERING_GL NULL
 #define XENIA_ASYNC_SHADER_COMPILATION_LABEL_GL NULL
@@ -19851,24 +19851,24 @@ struct retro_core_options_v2 options_ga = {
 #define XENIA_INTERNAL_DISPLAY_RESOLUTION_LABEL_CAT_GL NULL
 #define XENIA_INTERNAL_DISPLAY_RESOLUTION_INFO_0_GL NULL
 #define OPTION_VAL_0_GL NULL
-#define OPTION_VAL_1_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL NULL
-#define OPTION_VAL_2_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL NULL
-#define OPTION_VAL_3_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL NULL
+#define OPTION_VAL_1_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL "640 x 576"
+#define OPTION_VAL_2_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL "720 x 480"
+#define OPTION_VAL_3_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL "720 x 576"
 #define OPTION_VAL_4_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL NULL
-#define OPTION_VAL_5_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL NULL
+#define OPTION_VAL_5_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL "848 x 480"
 #define OPTION_VAL_6_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL NULL
-#define OPTION_VAL_7_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL NULL
-#define OPTION_VAL_8_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL NULL
-#define OPTION_VAL_9_GL NULL
-#define OPTION_VAL_10_GL NULL
-#define OPTION_VAL_11_GL NULL
-#define OPTION_VAL_12_GL NULL
-#define OPTION_VAL_13_GL NULL
-#define OPTION_VAL_14_GL NULL
+#define OPTION_VAL_7_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL "1152 x 864"
+#define OPTION_VAL_8_XENIA_INTERNAL_DISPLAY_RESOLUTION_GL "1280 × 720 (predeterminada)"
+#define OPTION_VAL_9_GL "1280 x 768"
+#define OPTION_VAL_10_GL "1280 x 1024"
+#define OPTION_VAL_11_GL "1360 x 768"
+#define OPTION_VAL_12_GL "1440 x 900"
+#define OPTION_VAL_13_GL "1680 x 1050"
+#define OPTION_VAL_14_GL "1920 x 540"
 #define OPTION_VAL_15_GL NULL
 #define XENIA_WIDESCREEN_LABEL_GL NULL
 #define XENIA_WIDESCREEN_INFO_0_GL NULL
-#define OPTION_VAL_ENABLED_XENIA_WIDESCREEN_GL NULL
+#define OPTION_VAL_ENABLED_XENIA_WIDESCREEN_GL "16:9 (predeterminada)"
 #define OPTION_VAL_DISABLED_GL NULL
 #define XENIA_VIDEO_STANDARD_LABEL_GL NULL
 #define XENIA_VIDEO_STANDARD_LABEL_CAT_GL NULL
@@ -19903,8 +19903,8 @@ struct retro_core_options_v2 options_ga = {
 #define XENIA_XMP_DEFAULT_VOLUME_LABEL_GL NULL
 #define XENIA_XMP_DEFAULT_VOLUME_LABEL_CAT_GL NULL
 #define XENIA_XMP_DEFAULT_VOLUME_INFO_0_GL NULL
-#define OPTION_VAL_0_XENIA_XMP_DEFAULT_VOLUME_GL NULL
-#define OPTION_VAL_10_XENIA_XMP_DEFAULT_VOLUME_GL NULL
+#define OPTION_VAL_0_XENIA_XMP_DEFAULT_VOLUME_GL "0 %"
+#define OPTION_VAL_10_XENIA_XMP_DEFAULT_VOLUME_GL "10 %"
 #define OPTION_VAL_20_GL NULL
 #define OPTION_VAL_30_XENIA_XMP_DEFAULT_VOLUME_GL NULL
 #define OPTION_VAL_40_GL NULL
@@ -19937,34 +19937,34 @@ struct retro_core_options_v2 options_ga = {
 #define OPTION_VAL_FRENCH_GL "Francés"
 #define OPTION_VAL_SPANISH_GL "Español"
 #define OPTION_VAL_ITALIAN_GL "Italiano"
-#define OPTION_VAL_KOREAN_GL NULL
-#define OPTION_VAL_TCHINESE_GL NULL
-#define OPTION_VAL_PORTUGUESE_GL NULL
-#define OPTION_VAL_SCHINESE_GL NULL
-#define OPTION_VAL_POLISH_GL NULL
-#define OPTION_VAL_RUSSIAN_GL NULL
+#define OPTION_VAL_KOREAN_GL "Coreano"
+#define OPTION_VAL_TCHINESE_GL "Chinés tradicional"
+#define OPTION_VAL_PORTUGUESE_GL "Portugués"
+#define OPTION_VAL_SCHINESE_GL "Chinés simplificado"
+#define OPTION_VAL_POLISH_GL "Polaco"
+#define OPTION_VAL_RUSSIAN_GL "Ruso"
 #define XENIA_USER_COUNTRY_LABEL_GL NULL
 #define XENIA_USER_COUNTRY_LABEL_CAT_GL NULL
 #define XENIA_USER_COUNTRY_INFO_0_GL NULL
-#define OPTION_VAL_UNITED_STATES_GL NULL
-#define OPTION_VAL_GREAT_BRITAIN_GL NULL
+#define OPTION_VAL_UNITED_STATES_GL "Estados Unidos"
+#define OPTION_VAL_GREAT_BRITAIN_GL "Reino Unido"
 #define OPTION_VAL_JAPAN_GL "Xapón"
-#define OPTION_VAL_GERMANY_GL NULL
-#define OPTION_VAL_FRANCE_GL NULL
-#define OPTION_VAL_SPAIN_GL NULL
-#define OPTION_VAL_ITALY_GL NULL
+#define OPTION_VAL_GERMANY_GL "Alemaña"
+#define OPTION_VAL_FRANCE_GL "Francia"
+#define OPTION_VAL_SPAIN_GL "España"
+#define OPTION_VAL_ITALY_GL "Italia"
 #define OPTION_VAL_AUSTRALIA_GL NULL
-#define OPTION_VAL_CANADA_GL NULL
-#define OPTION_VAL_BRAZIL_GL NULL
-#define OPTION_VAL_KOREA_GL NULL
+#define OPTION_VAL_CANADA_GL "Canadá"
+#define OPTION_VAL_BRAZIL_GL "Brasil"
+#define OPTION_VAL_KOREA_GL "Corea"
 #define OPTION_VAL_CHINA_GL NULL
-#define OPTION_VAL_MEXICO_GL NULL
-#define OPTION_VAL_NETHERLANDS_GL NULL
-#define OPTION_VAL_RUSSIA_GL NULL
-#define OPTION_VAL_SWEDEN_GL NULL
-#define OPTION_VAL_POLAND_GL NULL
+#define OPTION_VAL_MEXICO_GL "México"
+#define OPTION_VAL_NETHERLANDS_GL "Países Baixos"
+#define OPTION_VAL_RUSSIA_GL "Rusia"
+#define OPTION_VAL_SWEDEN_GL "Suecia"
+#define OPTION_VAL_POLAND_GL "Polonia"
 #define OPTION_VAL_PORTUGAL_GL NULL
-#define OPTION_VAL_TAIWAN_GL NULL
+#define OPTION_VAL_TAIWAN_GL "Taiwán"
 #define OPTION_VAL_HONG_KONG_GL NULL
 #define XENIA_LOG_LEVEL_LABEL_GL NULL
 #define XENIA_LOG_LEVEL_INFO_0_GL NULL
@@ -20031,7 +20031,7 @@ struct retro_core_options_v2 options_ga = {
 #define XENIA_SCRIBBLE_HEAP_VALUE_LABEL_GL NULL
 #define XENIA_SCRIBBLE_HEAP_VALUE_LABEL_CAT_GL NULL
 #define XENIA_SCRIBBLE_HEAP_VALUE_INFO_0_GL NULL
-#define OPTION_VAL_0_XENIA_SCRIBBLE_HEAP_VALUE_GL NULL
+#define OPTION_VAL_0_XENIA_SCRIBBLE_HEAP_VALUE_GL "0 (aleatorio)"
 
 struct retro_core_option_v2_category option_cats_gl[] = {
     { "Graphics", CATEGORY_GRAPHICS_LABEL_GL,
@@ -43711,7 +43711,7 @@ struct retro_core_options_v2 options_val = {
 #define OPTION_VAL_8_VN NULL
 #define XENIA_ANISOTROPIC_FILTERING_LABEL_VN "Lọc dị hướng"
 #define XENIA_ANISOTROPIC_FILTERING_LABEL_CAT_VN "Lọc bất đẳng hướng"
-#define XENIA_ANISOTROPIC_FILTERING_INFO_0_VN "Ghi đè mức lọc bất đẳng hướng cho tất cả kết cấu. 'Mặc định' sử dụng thiết lập riêng của trò chơi."
+#define XENIA_ANISOTROPIC_FILTERING_INFO_0_VN "Ghi đè mức lọc bất đẳng hướng cho tất cả họa tiết. 'Mặc định' sử dụng thiết lập riêng của trò chơi."
 #define OPTION_VAL_1_XENIA_ANISOTROPIC_FILTERING_VN "Mặc định (Trò chơi)"
 #define OPTION_VAL_1_XENIA_ANISOTROPIC_FILTERING_0_VN NULL
 #define OPTION_VAL_4_XENIA_ANISOTROPIC_FILTERING_VN NULL
@@ -43720,7 +43720,7 @@ struct retro_core_options_v2 options_val = {
 #define XENIA_ASYNC_SHADER_COMPILATION_INFO_0_VN "Biên dịch bộ đổ bóng bằng các luồng chạy nền. Giảm hiện tượng khựng hình nhưng có thể gây ra lỗi hiển thị thoáng qua."
 #define XENIA_READBACK_RESOLVE_LABEL_VN "Đọc ngược kết quả Dựng hình"
 #define XENIA_READBACK_RESOLVE_LABEL_CAT_VN "Đọc ngược"
-#define XENIA_READBACK_RESOLVE_INFO_0_VN "Sao chép kết quả Dựng hình vào kết cấu trở lại bộ nhớ RAM của máy được mô phỏng khi bộ xử lý truy cập dữ liệu đó. Tắt tùy chọn này sẽ khiến các trò chơi đọc ngược dữ liệu bị lỗi."
+#define XENIA_READBACK_RESOLVE_INFO_0_VN "Sao chép kết quả Dựng hình vào họa tiết trở lại bộ nhớ RAM của máy được mô phỏng khi bộ xử lý truy cập dữ liệu đó. Tắt tùy chọn này sẽ khiến các trò chơi đọc ngược dữ liệu bị lỗi."
 #define XENIA_STORE_SHADERS_LABEL_VN "Lưu bộ đổ bóng (Cần khởi động lại)"
 #define XENIA_STORE_SHADERS_LABEL_CAT_VN "Bộ nhớ đệm bộ đổ bóng (Cần khởi động lại)"
 #define XENIA_STORE_SHADERS_INFO_0_VN "Lưu lâu dài các bộ đổ bóng đã biên dịch để tránh khựng hình do phải biên dịch lại trong những lần chạy sau."
@@ -43729,7 +43729,7 @@ struct retro_core_options_v2 options_val = {
 #define XENIA_HALF_PIXEL_OFFSET_INFO_0_VN "Bật độ lệch nửa điểm ảnh theo kiểu D3D9. Phù hợp với hầu hết trò chơi. Tắt nếu hình ảnh bị lệch hoặc mờ."
 #define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_LABEL_VN "Cho phép hằng số truy xuất không hợp lệ"
 #define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_LABEL_CAT_VN "Truy xuất không hợp lệ"
-#define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_INFO_0_VN "Cho phép sử dụng các hằng số truy xuất kết cấu/đỉnh có kiểu dữ liệu không hợp lệ. Có thể khắc phục lỗi văng trò chơi trong một số trường hợp nhưng nhìn chung không an toàn."
+#define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_INFO_0_VN "Cho phép sử dụng các hằng số truy xuất họa tiết/đỉnh có kiểu dữ liệu không hợp lệ. Có thể khắc phục lỗi văng trò chơi trong một số trường hợp nhưng nhìn chung không an toàn."
 #define XENIA_DISPLAY_REFRESH_LABEL_VN "Tần số làm mới màn hình được mô phỏng"
 #define XENIA_DISPLAY_REFRESH_LABEL_CAT_VN "Tần số quét màn hình"
 #define XENIA_DISPLAY_REFRESH_INFO_0_VN "Tần số quét của TV mà trò chơi nhận diện là màn hình đang kết nối, tương tự tùy chọn của phiên bản chạy độc lập. NTSC (60 Hz) là tần số của máy chơi game. PAL (50 Hz) là TV chuẩn PAL: trò chơi chạy ở tốc độ 50 khung hình mỗi giây. Mở khóa tốc độ khung hình sẽ ghi đè thiết lập này."
