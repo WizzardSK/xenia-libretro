@@ -203,6 +203,8 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     // #15.
     XE_UI_VULKAN_LOCAL_PROMOTED_EXTENSION(KHR_sampler_mirror_clamp_to_edge, 1,
                                           2)
+    // #66.
+    XE_UI_VULKAN_STRUCT_EXTENSION(EXT_shader_subgroup_vote)
     // #70. Must be enabled for VK_KHR_sampler_ycbcr_conversion.
     XE_UI_VULKAN_LOCAL_PROMOTED_EXTENSION(KHR_maintenance1, 1, 1)
     // #141.
@@ -844,6 +846,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   XE_UI_VULKAN_LIMIT(minStorageBufferOffsetAlignment)
   XE_UI_VULKAN_LIMIT(maxFramebufferWidth)
   XE_UI_VULKAN_LIMIT(maxFramebufferHeight)
+  XE_UI_VULKAN_LIMIT(maxColorAttachments)
   XE_UI_VULKAN_ENUM_LIMIT(framebufferColorSampleCounts, SampleCountFlags)
   XE_UI_VULKAN_ENUM_LIMIT(framebufferDepthSampleCounts, SampleCountFlags)
   XE_UI_VULKAN_ENUM_LIMIT(framebufferStencilSampleCounts, SampleCountFlags)
@@ -863,6 +866,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     XE_UI_VULKAN_FEATURE(fullDrawIndexUint32)
     XE_UI_VULKAN_FEATURE(independentBlend)
     XE_UI_VULKAN_FEATURE(geometryShader)
+    XE_UI_VULKAN_FEATURE(dualSrcBlend)
     XE_UI_VULKAN_FEATURE(tessellationShader)
     XE_UI_VULKAN_FEATURE(sampleRateShading)
     XE_UI_VULKAN_FEATURE(depthClamp)

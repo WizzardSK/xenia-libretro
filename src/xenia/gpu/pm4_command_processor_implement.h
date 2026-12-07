@@ -508,6 +508,10 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
       case PM4_XE_SWAP:
         result = COMMAND_PROCESSOR::ExecutePacketType3_XE_SWAP(packet, count);
         break;
+      case PM4_XE_SET_SCALER:
+        result =
+            COMMAND_PROCESSOR::ExecutePacketType3_XE_SET_SCALER(packet, count);
+        break;
       case PM4_INDIRECT_BUFFER:
       case PM4_INDIRECT_BUFFER_PFD:
         result = COMMAND_PROCESSOR::ExecutePacketType3_INDIRECT_BUFFER(packet,
@@ -536,6 +540,8 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
             COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE(packet, count);
         break;
       case PM4_EVENT_WRITE_SHD:
+      // Cache flush done event. Same initiator/address/value layout as SHD.
+      case PM4_EVENT_WRITE_CFL:
         result = COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE_SHD(packet,
                                                                        count);
         break;
@@ -625,8 +631,9 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
       } break;
       case PM4_SET_BIN_MASK: {
         assert_true(count == 2);
-        uint64_t val_hi = reader_.ReadAndSwap<uint32_t>();
+        // The low dword comes first.
         uint64_t val_lo = reader_.ReadAndSwap<uint32_t>();
+        uint64_t val_hi = reader_.ReadAndSwap<uint32_t>();
         if (COMMAND_PROCESSOR::debug_markers_enabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_BIN_MASK: 0x%08X%08X",
                                                uint32_t(val_hi),
@@ -637,8 +644,9 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
       } break;
       case PM4_SET_BIN_SELECT: {
         assert_true(count == 2);
-        uint64_t val_hi = reader_.ReadAndSwap<uint32_t>();
+        // The low dword comes first.
         uint64_t val_lo = reader_.ReadAndSwap<uint32_t>();
+        uint64_t val_hi = reader_.ReadAndSwap<uint32_t>();
         if (COMMAND_PROCESSOR::debug_markers_enabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_BIN_SELECT: 0x%08X%08X",
                                                uint32_t(val_hi),
@@ -808,7 +816,14 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_XE_SWAP(uint32_t packet,
   uint32_t frontbuffer_ptr = reader_.ReadAndSwap<uint32_t>();
   uint32_t frontbuffer_width = reader_.ReadAndSwap<uint32_t>();
   uint32_t frontbuffer_height = reader_.ReadAndSwap<uint32_t>();
-  reader_.AdvanceRead((count - 4) * sizeof(uint32_t));
+  uint32_t read_count = 4;
+  // Traces recorded before the color space was added end here.
+  swap_color_space_ = 0;
+  if (count > read_count) {
+    swap_color_space_ = reader_.ReadAndSwap<uint32_t>();
+    ++read_count;
+  }
+  reader_.AdvanceRead((count - read_count) * sizeof(uint32_t));
 
   if (COMMAND_PROCESSOR::debug_markers_enabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_XE_SWAP: 0x%08X %ux%u",
@@ -816,8 +831,15 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_XE_SWAP(uint32_t packet,
                                          frontbuffer_height);
   }
 
-  COMMAND_PROCESSOR::IssueSwap(frontbuffer_ptr, frontbuffer_width,
-                               frontbuffer_height);
+  std::memcpy(swap_fetch_,
+              &register_file_->values[XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0],
+              sizeof(swap_fetch_));
+  swap_frontbuffer_ptr_ = frontbuffer_ptr;
+  swap_frontbuffer_width_ = frontbuffer_width;
+  swap_frontbuffer_height_ = frontbuffer_height;
+  COMMAND_PROCESSOR::IssueScalerSwap();
+  swap_representable_ = true;
+  graphics_system_->OnGuestSwap();
 
   // Advance the present-frame counter shown in the log prefix.
   logging::IncrementFrameNumber();
@@ -826,6 +848,74 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_XE_SWAP(uint32_t packet,
   COMMAND_PROCESSOR::ThrottlePresentation();
 
   return true;
+}
+
+XE_NOINLINE
+bool COMMAND_PROCESSOR::ExecutePacketType3_XE_SET_SCALER(
+    uint32_t packet, uint32_t count) XE_RESTRICT {
+  // Xenia-specific VdInitializeScalerCommandBuffer hook.
+  if (count < 3) {
+    reader_.AdvanceRead(count * sizeof(uint32_t));
+    return true;
+  }
+  uint32_t magic = reader_.ReadAndSwap<fourcc_t>();
+  uint32_t source_xy = reader_.ReadAndSwap<uint32_t>();
+  uint32_t source_wh = reader_.ReadAndSwap<uint32_t>();
+  reader_.AdvanceRead((count - 3) * sizeof(uint32_t));
+  if (magic != kScalerSignature) {
+    return true;
+  }
+  uint32_t source_width = 0;
+  uint32_t source_height = 0;
+  if (source_xy) {
+    // A tiled front buffer can't be offset through its fetch constant.
+    XELOGW("Scaler source offset {},{} is not supported", source_xy >> 16,
+           source_xy & 0xFFFF);
+  } else {
+    source_width = source_wh >> 16;
+    source_height = source_wh & 0xFFFF;
+  }
+  if (source_width == scaler_source_width_ &&
+      source_height == scaler_source_height_) {
+    return true;
+  }
+  scaler_source_width_ = source_width;
+  scaler_source_height_ = source_height;
+  XELOGGPU("PM4_XE_SET_SCALER: source {}x{}", source_width, source_height);
+  // A scaler change applies to the swap emitted just before it.
+  if (swap_representable_) {
+    COMMAND_PROCESSOR::IssueScalerSwap();
+  }
+  return true;
+}
+
+XE_NOINLINE
+void COMMAND_PROCESSOR::IssueScalerSwap() XE_RESTRICT {
+  // The scaler scans out only its source rect, so fetch constant 0 holds the
+  // swap's front buffer cut down to it while the swap is issued.
+  uint32_t* fetch_registers =
+      &register_file_->values[XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0];
+  uint32_t current_fetch[6];
+  std::memcpy(current_fetch, fetch_registers, sizeof(current_fetch));
+  std::memcpy(fetch_registers, swap_fetch_, sizeof(swap_fetch_));
+  uint32_t width = swap_frontbuffer_width_;
+  uint32_t height = swap_frontbuffer_height_;
+  if (scaler_source_width_ && scaler_source_height_) {
+    xenos::xe_gpu_texture_fetch_t fetch = register_file_->GetTextureFetch(0);
+    uint32_t fetch_width = uint32_t(fetch.size_2d.width) + 1;
+    uint32_t fetch_height = uint32_t(fetch.size_2d.height) + 1;
+    uint32_t crop_width = std::min(fetch_width, scaler_source_width_);
+    uint32_t crop_height = std::min(fetch_height, scaler_source_height_);
+    if (crop_width != fetch_width || crop_height != fetch_height) {
+      fetch.size_2d.width = crop_width - 1;
+      fetch.size_2d.height = crop_height - 1;
+      fetch_registers[2] = fetch.dword_2;
+      width = crop_width;
+      height = crop_height;
+    }
+  }
+  COMMAND_PROCESSOR::IssueSwap(swap_frontbuffer_ptr_, width, height);
+  std::memcpy(fetch_registers, current_fetch, sizeof(current_fetch));
 }
 
 bool COMMAND_PROCESSOR::ExecutePacketType3_INDIRECT_BUFFER(
@@ -930,25 +1020,18 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_WAIT_REG_MEM(
       if (wait >= 0x100) {
         PrepareForWait();
         if (cvars::guest_display_refresh_cap) {
-          // Fixed rate vblank mode - sleep since counter updates at 50/60Hz
-#if XE_PLATFORM_WIN32
-          // Accurate timing: 90% sleep, 10% spin
-          const uint64_t wait_ms = wait / 0x100;
-          const uint64_t sleep_ns =
-              static_cast<uint64_t>(wait_ms * 1000000 * 0.90);
-          xe::threading::NanoSleep(sleep_ns);
-#else
-          xe::threading::Sleep(std::chrono::milliseconds(wait / 0x100));
-#endif
+          // Fixed rate vblank mode. The guest's vblank callback may write what
+          // is polled, so it ends the wait early.
+          xe::threading::NanoWait(wait_reg_mem_event_.get(),
+                                  int64_t(wait / 0x100) * 1000000);
         }
         // Unlimited vblank mode (guest_display_refresh_cap=false) - spin since
         // counter updates rapidly
         ReturnFromWait();
-
-        if (!worker_running_) {
-          // Short-circuited exit.
-          return false;
-        }
+      }
+      if (!worker_running_) {
+        // Short-circuited exit.
+        return false;
       }
     }
   } while (!matched);
@@ -1109,6 +1192,9 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE(
 
   // Writeback initiator.
   COMMAND_PROCESSOR::WriteEventInitiator(event_type);
+  if (event_type == xenos::SCREEN_EXT_INIT) {
+    screen_extents_drawn_ = false;
+  }
   if (count == 1) {
     // Just an event flag? Where does this write?
   } else {
@@ -1156,8 +1242,10 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE_SHD(
     uint32_t writeback_size = register_file_->values[XE_GPU_REG_WRITEBACK_SIZE];
     uint32_t writeback_offset = address - writeback_base;
     // check whether the guest has written writeback base. if they haven't, skip
-    // the offset check
-    if (writeback_base != 0 && writeback_offset < writeback_size) {
+    // the offset check. The 0x7F window maps the first 16 MiB of physical
+    // memory so the offset is also the physical address written.
+    if (writeback_base != 0 && writeback_offset < writeback_size &&
+        writeback_offset < 0x01000000) {
       write_destination =
           memory_->TranslateVirtual(0x7F000000 + writeback_offset);
       // The same memory as this physical address.
@@ -1168,7 +1256,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE_SHD(
   // included.
   COMMAND_PROCESSOR::WriteGuestFence(write_destination, write_physical_address,
                                      data_value);
-  trace_writer_.WriteMemoryWrite(CpuToGpu(address), 4);
+  trace_writer_.WriteMemoryWrite(CpuToGpu(write_physical_address), 4);
   return true;
 }
 
@@ -1189,26 +1277,32 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE_EXT(
   auto endianness = static_cast<xenos::Endian>(address & 0x3);
   address &= ~0x3;
 
-  // Let us hope we can fake this.
-  // This callback tells the driver the xy coordinates affected by a previous
-  // drawcall.
+  // The box, in 8-pixel units, of the primitives drawn since the last
+  // SCREEN_EXT_INIT: min x, max x, min y, max y, min z, max z as little-endian
+  // 16-bit values swapped by the address's endianness. With no draw since INIT
+  // it's the empty box INIT sets. Primitive positions aren't known here so any
+  // draw reports the whole screen. The z range is the empty one either way.
   // https://www.google.com/patents/US20060055701
-  uint16_t extents[] = {
-      byte_swap<unsigned short>(0 >> 3),  // min x
-      byte_swap<unsigned short>(xenos::kTexture2DCubeMaxWidthHeight >>
-                                3),       // max x
-      byte_swap<unsigned short>(0 >> 3),  // min y
-      byte_swap<unsigned short>(xenos::kTexture2DCubeMaxWidthHeight >>
-                                3),  // max y
-      byte_swap<unsigned short>(0),  // min z
-      byte_swap<unsigned short>(1),  // max z
-  };
-  assert_true(endianness == xenos::Endian::k8in16);
+  uint16_t extents[6];
+  if (screen_extents_drawn_) {
+    extents[0] = 0;
+    extents[1] = xenos::kTexture2DCubeMaxWidthHeight >> 3;
+    extents[2] = 0;
+    extents[3] = xenos::kTexture2DCubeMaxWidthHeight >> 3;
+  } else {
+    extents[0] = 0x3FF;
+    extents[1] = 0;
+    extents[2] = 0x3FF;
+    extents[3] = 0;
+  }
+  extents[4] = 0x7FF;
+  extents[5] = 0;
 
-  uint16_t* destination = (uint16_t*)memory_->TranslatePhysical(address);
-
-  for (unsigned i = 0; i < 6; ++i) {
-    destination[i] = extents[i];
+  uint32_t* destination = (uint32_t*)memory_->TranslatePhysical(address);
+  for (uint32_t i = 0; i < 3; ++i) {
+    destination[i] =
+        GpuSwap(uint32_t(extents[i * 2]) | (uint32_t(extents[i * 2 + 1]) << 16),
+                endianness);
   }
 
   trace_writer_.WriteMemoryWrite(CpuToGpu(address), sizeof(extents));
@@ -1292,6 +1386,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3Draw(
   // Bit 8 makes the draw conditional on the ID's visibility in bits 0:5,
   // from an earlier PM4_VIZ_QUERY.
 
+  swap_representable_ = false;
   assert_not_zero(count_remaining);
   if (!count_remaining) {
     XELOGE("{}: Packet too small, can't read VGT_DRAW_INITIATOR", opcode_name);
@@ -1381,6 +1476,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3Draw(
         COMMAND_PROCESSOR::PushDebugMarker("%s", opcode_name);
       }
 
+      screen_extents_drawn_ = true;
       draw_succeeded = COMMAND_PROCESSOR::IssueDraw(
           vgt_draw_initiator.prim_type, vgt_draw_initiator.num_indices,
           is_indexed ? &index_buffer_info : nullptr,
@@ -1734,7 +1830,8 @@ uint32_t COMMAND_PROCESSOR::ExecutePrimaryBuffer(uint32_t read_index,
     uint32_t title_id = kernel_state_->GetExecutableModule()
                             ? kernel_state_->GetExecutableModule()->title_id()
                             : 0;
-    auto file_name = fmt::format("{:08X}_stream.xtr", title_id);
+    auto file_name =
+        fmt::format("{:08X}_stream_{}.xtr", title_id, trace_stream_timestamp_);
     auto path = trace_stream_path_ / file_name;
     trace_writer_.Open(path, title_id);
     InitializeTrace();

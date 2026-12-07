@@ -100,33 +100,47 @@ bool A64Emitter::Emit(GuestFunction* function, hir::HIRBuilder* builder,
       function->has_end_address()
           ? (function->end_address() - function->address()) / 4 + 1
           : 0;
-  coverage_current_index_ = UINT32_MAX;
-  coverage_out_of_range_ = false;
-  sequence_samples_.clear();
 
   current_guest_function_ = function->address();
   guest_tlb_ = processor_->memory()->guest_tlbs_active();
 
-  // Reset state.
-  stack_size_ = StackLayout::GUEST_STACK_SIZE;
-  source_map_arena_.Reset();
-  tail_code_.clear();
-  label_bind_offsets_.clear();
-  fpcr_mode_ = FPCRMode::Fpu;
-  remap_kept_label_ids_.clear();
-  remap_kept_branch_after_call_ = false;
-  emitting_tail_ = false;
-
-  // The prolog, epilog and helpers emit outside the per-opcode guard below, so
-  // an unencodable operand needs catching here too.
   EmitFunctionInfo func_info = {};
   bool emitted = false;
-  try {
-    emitted = Emit(builder, func_info);
-  } catch (const Xbyak_aarch64::Error& e) {
-    XELOGE("A64: assembler error while emitting guest function {:08X}: {}",
-           current_guest_function_, e.what());
-    emitted = false;
+  // The short branch forms nearly always reach, so a function is emitted with
+  // them on the estimate of a typical code size first, and again with the
+  // bound on the largest one if a branch turns out to be too far. Emitting
+  // leaves the HIR as it was, but for the locals' stack offsets, which it sets
+  // the same way each time.
+  for (bool estimate_typical_size : {true, false}) {
+    // Reset state.
+    coverage_current_index_ = UINT32_MAX;
+    coverage_out_of_range_ = false;
+    sequence_samples_.clear();
+    stack_size_ = StackLayout::GUEST_STACK_SIZE;
+    source_map_arena_.Reset();
+    tail_code_.clear();
+    label_bind_offsets_.clear();
+    fpcr_mode_ = FPCRMode::Fpu;
+    remap_kept_label_ids_.clear();
+    remap_kept_branch_after_call_ = false;
+    emitting_tail_ = false;
+    estimate_typical_code_size_ = estimate_typical_size;
+
+    // The prolog, epilog and helpers emit outside the per-opcode guard below,
+    // so an unencodable operand needs catching here too.
+    func_info = {};
+    try {
+      emitted = Emit(builder, func_info);
+    } catch (const Xbyak_aarch64::Error& e) {
+      if (IsRetryableBranchRangeError(e)) {
+        ResetPerFunctionState();
+        continue;
+      }
+      XELOGE("A64: assembler error while emitting guest function {:08X}: {}",
+             current_guest_function_, e.what());
+      emitted = false;
+    }
+    break;
   }
   if (!emitted) {
     // Emplace only runs on success, so a failed compile has to reset too.
@@ -154,6 +168,7 @@ bool A64Emitter::Emit(hir::HIRBuilder* builder, EmitFunctionInfo& func_info) {
   // Count each block's incoming edges for the FPCR tracker, and note whether
   // the function touches VEC128 at all.
   function_has_vmx_ = false;
+  function_has_stackpoint_ = false;
   ResetSequenceHandoffs();
   expected_preds_.clear();
   incoming_state_.clear();
@@ -164,6 +179,9 @@ bool A64Emitter::Emit(hir::HIRBuilder* builder, EmitFunctionInfo& func_info) {
       ++hir_instr_count;
       if (const hir::Label* label = i->BranchLabel()) {
         ++expected_preds_[label->block];
+      }
+      if (!function_has_stackpoint_ && MakesCall(i)) {
+        function_has_stackpoint_ = true;
       }
       if (function_has_vmx_) {
         continue;
@@ -192,12 +210,18 @@ bool A64Emitter::Emit(hir::HIRBuilder* builder, EmitFunctionInfo& func_info) {
   // The function entry is an edge too, and every function is entered in Fpu.
   ++expected_preds_[builder->first_block()];
   RecordIncomingState(builder->first_block(), FPCRMode::Fpu, false);
-  // 256 bytes per HIR instruction bounds the body, the tail and the literal
-  // pool islands. Should that bound ever be wrong, xbyak_aarch64 rejects the
-  // out-of-range branch when the label is bound (ERR_LABEL_IS_TOO_FAR), and
-  // the throw fails this function's compile.
-  near_tail_branches_safe_ = hir_instr_count * 256 < (768 * 1024);
-  near_tbz_branches_safe_ = hir_instr_count * 256 < (24 * 1024);
+  // kMaxBytesPerInstr bounds the body, the tail and the literal pool islands,
+  // and kTypicalBytesPerInstr is several times what a function typically
+  // takes. xbyak_aarch64 rejects an out-of-range branch when the label is bound
+  // (ERR_LABEL_IS_TOO_FAR): on the estimate the function is emitted again with
+  // the bound, and should the bound ever be wrong, the throw fails this
+  // function's compile.
+  constexpr size_t kMaxBytesPerInstr = 256;
+  constexpr size_t kTypicalBytesPerInstr = 32;
+  const size_t bytes_per_instr =
+      estimate_typical_code_size_ ? kTypicalBytesPerInstr : kMaxBytesPerInstr;
+  near_tail_branches_safe_ = hir_instr_count * bytes_per_instr < (768 * 1024);
+  near_tbz_branches_safe_ = hir_instr_count * bytes_per_instr < (24 * 1024);
 
   // Calculate local variable stack offsets.
   auto locals = builder->locals();
@@ -328,6 +352,9 @@ bool A64Emitter::Emit(hir::HIRBuilder* builder, EmitFunctionInfo& func_info) {
           RecordIncomingState(label->block);
         }
       } catch (const Xbyak_aarch64::Error& e) {
+        if (IsRetryableBranchRangeError(e)) {
+          throw;
+        }
         // Uncaught this aborts the process with no context, so name the opcode
         // and the guest function and fail just this compile.
         XELOGE(
@@ -406,7 +433,9 @@ bool A64Emitter::Emit(hir::HIRBuilder* builder, EmitFunctionInfo& func_info) {
   // TAIL CODE
   // ========================================================================
   emitting_tail_ = true;
-  for (auto& tail_item : tail_code_) {
+  // By index, so tails that a tail's callback adds are emitted too
+  for (size_t i = 0; i < tail_code_.size(); i++) {
+    TailEmitter& tail_item = tail_code_[i];
     // ARM64 instructions are always 4-byte aligned, so alignment is mostly
     // a no-op unless we want cache-line alignment for hot paths.
     L(tail_item.label);
@@ -417,6 +446,9 @@ bool A64Emitter::Emit(hir::HIRBuilder* builder, EmitFunctionInfo& func_info) {
     try {
       tail_item.func(*this, tail_item.label);
     } catch (const Xbyak_aarch64::Error& e) {
+      if (IsRetryableBranchRangeError(e)) {
+        throw;
+      }
       XELOGE("A64: assembler rejected tail code in guest function {:08X}: {}",
              current_guest_function_, e.what());
       return false;
@@ -853,24 +885,51 @@ void A64Emitter::Call(const hir::Instr* instr, GuestFunction* function) {
   }
 }
 
-bool A64Emitter::TryInlinePPCGprLrSaveRestore(const hir::Instr* instr,
-                                              const GuestFunction* function) {
+bool A64Emitter::InlinesPPCGprLrSaveRestore(
+    const hir::Instr* instr, const GuestFunction* function) const {
   // The inlined form addresses the stack through the membase.
   if (guest_tlb_ || !function->IsSaverest() ||
       function->SaverestType() != SaveRestoreType::GPR) {
     return false;
   }
-
   const unsigned first_gpr = function->SaverestIndex();
   if (first_gpr < 14 || first_gpr > 31) {
     return false;
   }
-
   const bool is_tail_call = (instr->flags & hir::CALL_TAIL) != 0;
-  if ((function->IsSave() && is_tail_call) ||
-      (function->IsRestore() && !is_tail_call)) {
+  return !((function->IsSave() && is_tail_call) ||
+           (function->IsRestore() && !is_tail_call));
+}
+
+bool A64Emitter::MakesCall(const hir::Instr* instr) const {
+  switch (instr->opcode->num) {
+    case hir::OPCODE_CALL:
+      return !InlinesPPCGprLrSaveRestore(
+          instr, static_cast<const GuestFunction*>(instr->src1.symbol));
+    case hir::OPCODE_CALL_TRUE:
+      return !InlinesPPCGprLrSaveRestore(
+          instr, static_cast<const GuestFunction*>(instr->src2.symbol));
+    case hir::OPCODE_CALL_INDIRECT:
+    case hir::OPCODE_CALL_INDIRECT_TRUE:
+    // Host code can run guest code, which unwinds into this frame.
+    case hir::OPCODE_CALL_EXTERN:
+    case hir::OPCODE_TRAP:
+    case hir::OPCODE_TRAP_TRUE:
+    case hir::OPCODE_DEBUG_BREAK:
+    case hir::OPCODE_DEBUG_BREAK_TRUE:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool A64Emitter::TryInlinePPCGprLrSaveRestore(const hir::Instr* instr,
+                                              const GuestFunction* function) {
+  if (!InlinesPPCGprLrSaveRestore(instr, function)) {
     return false;
   }
+
+  const unsigned first_gpr = function->SaverestIndex();
 
   // Standard PPC helper layout:
   //   std/ld rN, -((33 - N) * 8)(r1), N = first_gpr..31
@@ -975,12 +1034,36 @@ void A64Emitter::CallIndirect(const hir::Instr* instr, int reg_index) {
           });
       b(HS, resolve_natively);
     }
+    // Without dynamic code, a target the table doesn't cover goes to the
+    // resolve thunk, since its slot would be read from outside the table.
+    // Returns, the most common sites, aren't checked.
+    Label* slot_ready = nullptr;
+    if (!processor()->dynamic_code_enabled() &&
+        !(instr->flags & hir::CALL_POSSIBLE_RETURN)) {
+      // The table covers the addresses whose top three bits are 100.
+      static_assert(A64CodeCache::indirection_guest_base() == 0x80000000 &&
+                    A64CodeCache::indirection_guest_size() == 0x1FFFFFFF);
+      slot_ready = &NewCachedLabel();
+      eor(w14, w16, 0x80000000);
+      tst(w14, 0xE0000000);
+      const uint64_t resolve_thunk =
+          reinterpret_cast<uint64_t>(backend()->resolve_function_thunk());
+      Label& uncovered =
+          AddToTail([slot_ready, resolve_thunk](A64Emitter& e, Label&) {
+            e.mov(e.x9, resolve_thunk);
+            e.b(*slot_ready);
+          });
+      b(NE, uncovered);
+    }
     if (!code_cache_->encoded_indirection()) {
       // Fast path: table mapped at host VA == guest addr; slot holds raw
       // 32-bit host target.
       ldr(w9, ptr(x16, static_cast<uint32_t>(0)));
     } else {
       EmitEncodedIndirectionLookup();
+    }
+    if (slot_ready) {
+      L(*slot_ready);
     }
     if (target_ready) {
       L(*target_ready);
@@ -1409,7 +1492,8 @@ void A64Emitter::HandleStackpointOverflowError(ppc::PPCContext* context) {
 }
 
 void A64Emitter::PushStackpoint() {
-  if (!cvars::a64_enable_host_guest_stack_synchronization) {
+  if (!cvars::a64_enable_host_guest_stack_synchronization ||
+      !function_has_stackpoint_) {
     return;
   }
   // x8 = stackpoints array, w9 = current depth
@@ -1452,7 +1536,8 @@ void A64Emitter::PushStackpoint() {
 }
 
 void A64Emitter::PopStackpoint() {
-  if (!cvars::a64_enable_host_guest_stack_synchronization) {
+  if (!cvars::a64_enable_host_guest_stack_synchronization ||
+      !function_has_stackpoint_) {
     return;
   }
   // Decrement current_stackpoint_depth.

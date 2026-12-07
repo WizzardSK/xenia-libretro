@@ -236,13 +236,13 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_B5G6R5_UNORM, DXGI_FORMAT_B5G6R5_UNORM,
        kLoadShaderIndexR5G6B5ToB5G6R5, DXGI_FORMAT_UNKNOWN,
        kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBB},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBR},
       // k_6_5_5
       // On the host, green bits in blue, blue bits in green.
       {DXGI_FORMAT_B5G6R5_UNORM, DXGI_FORMAT_B5G6R5_UNORM,
        kLoadShaderIndexR5G5B6ToB5G6R5WithRBGASwizzle, DXGI_FORMAT_UNKNOWN,
        kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, XE_GPU_MAKE_TEXTURE_SWIZZLE(R, B, G, G)},
+       kLoadShaderIndexUnknown, XE_GPU_MAKE_TEXTURE_SWIZZLE(R, B, G, R)},
       // k_8_8_8_8
       {DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM,
        kLoadShaderIndex32bpb, DXGI_FORMAT_R8G8B8A8_SNORM,
@@ -267,7 +267,7 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_R8G8_TYPELESS, DXGI_FORMAT_R8G8_UNORM, kLoadShaderIndex16bpb,
        DXGI_FORMAT_R8G8_SNORM, kLoadShaderIndexUnknown, false,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
-       xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_Cr_Y1_Cb_Y0_REP
       // Red and blue swapped in the load shader for simplicity.
       // TODO(Triang3l): The DXGI_FORMAT_R8G8B8A8_U/SNORM conversion is
@@ -279,7 +279,7 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_G8R8_G8B8_UNORM, DXGI_FORMAT_G8R8_G8B8_UNORM,
        kLoadShaderIndexGBGR8ToGRGB8, DXGI_FORMAT_UNKNOWN,
        kLoadShaderIndexUnknown, true, DXGI_FORMAT_R8G8B8A8_UNORM,
-       kLoadShaderIndexGBGR8ToRGB8, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBB},
+       kLoadShaderIndexGBGR8ToRGB8, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBR},
       // k_Y1_Cr_Y0_Cb_REP
       // Red and blue swapped in the load shader for simplicity.
       // TODO(Triang3l): The DXGI_FORMAT_R8G8B8A8_U/SNORM conversion is
@@ -291,7 +291,7 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_R8G8_B8G8_UNORM, DXGI_FORMAT_R8G8_B8G8_UNORM,
        kLoadShaderIndexBGRG8ToRGBG8, DXGI_FORMAT_UNKNOWN,
        kLoadShaderIndexUnknown, true, DXGI_FORMAT_R8G8B8A8_UNORM,
-       kLoadShaderIndexBGRG8ToRGB8, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBB},
+       kLoadShaderIndexBGRG8ToRGB8, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBR},
       // k_16_16_EDRAM
       // Not usable as a texture, also has -32...32 range.
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
@@ -312,12 +312,12 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_R16G16B16A16_UNORM,
        kLoadShaderIndexR11G11B10ToRGBA16, DXGI_FORMAT_R16G16B16A16_SNORM,
        kLoadShaderIndexR11G11B10ToRGBA16SNorm, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBB},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBR},
       // k_11_11_10
       {DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_R16G16B16A16_UNORM,
        kLoadShaderIndexR10G11B11ToRGBA16, DXGI_FORMAT_R16G16B16A16_SNORM,
        kLoadShaderIndexR10G11B11ToRGBA16SNorm, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBB},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBR},
       // k_DXT1
       {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM, kLoadShaderIndex64bpb,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, true,
@@ -360,7 +360,7 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_R16G16_TYPELESS, DXGI_FORMAT_R16G16_UNORM,
        kLoadShaderIndex32bpb, DXGI_FORMAT_R16G16_SNORM, kLoadShaderIndexUnknown,
        false, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
-       xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_16_16_16_16
       {DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_R16G16B16A16_UNORM,
        kLoadShaderIndex64bpb, DXGI_FORMAT_R16G16B16A16_SNORM,
@@ -375,7 +375,7 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R16G16_FLOAT,
        kLoadShaderIndex32bpb, DXGI_FORMAT_R16G16_FLOAT, kLoadShaderIndexUnknown,
        false, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
-       xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_16_16_16_16_EXPAND
       {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT,
        kLoadShaderIndex64bpb, DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -390,7 +390,7 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R16G16_FLOAT,
        kLoadShaderIndex32bpb, DXGI_FORMAT_R16G16_FLOAT, kLoadShaderIndexUnknown,
        false, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
-       xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_16_16_16_16_FLOAT
       {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT,
        kLoadShaderIndex64bpb, DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -403,7 +403,7 @@ class D3D12TextureCache final : public TextureCache {
       // k_32_32
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_32_32_32_32
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
@@ -417,7 +417,7 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32_FLOAT,
        kLoadShaderIndex64bpb, DXGI_FORMAT_R32G32_FLOAT, kLoadShaderIndexUnknown,
        false, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
-       xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_32_32_32_32_FLOAT
       {DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
        kLoadShaderIndex128bpb, DXGI_FORMAT_R32G32B32A32_FLOAT,
@@ -430,7 +430,7 @@ class D3D12TextureCache final : public TextureCache {
       // k_32_AS_8_8
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_16_MPEG
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
@@ -438,7 +438,7 @@ class D3D12TextureCache final : public TextureCache {
       // k_16_16_MPEG
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_8_INTERLACED
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
@@ -450,7 +450,7 @@ class D3D12TextureCache final : public TextureCache {
       // k_32_AS_8_8_INTERLACED
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_16_INTERLACED
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
@@ -462,12 +462,12 @@ class D3D12TextureCache final : public TextureCache {
       // k_16_16_MPEG_INTERLACED
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_DXN
       {DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_UNORM, kLoadShaderIndex128bpb,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, true,
        DXGI_FORMAT_R8G8_UNORM, kLoadShaderIndexDXNToRG8,
-       xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_8_8_8_8_AS_16_16_16_16
       {DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM,
        kLoadShaderIndex32bpb, DXGI_FORMAT_R8G8B8A8_SNORM,
@@ -497,12 +497,12 @@ class D3D12TextureCache final : public TextureCache {
       {DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_R16G16B16A16_UNORM,
        kLoadShaderIndexR11G11B10ToRGBA16, DXGI_FORMAT_R16G16B16A16_SNORM,
        kLoadShaderIndexR11G11B10ToRGBA16SNorm, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBB},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBR},
       // k_11_11_10_AS_16_16_16_16
       {DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_R16G16B16A16_UNORM,
        kLoadShaderIndexR10G11B11ToRGBA16, DXGI_FORMAT_R16G16B16A16_SNORM,
        kLoadShaderIndexR10G11B11ToRGBA16SNorm, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBB},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGBR},
       // k_32_32_32_FLOAT
       {DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
@@ -520,7 +520,7 @@ class D3D12TextureCache final : public TextureCache {
       // k_CTX1
       {DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8G8_UNORM, kLoadShaderIndexCTX1,
        DXGI_FORMAT_UNKNOWN, kLoadShaderIndexUnknown, false, DXGI_FORMAT_UNKNOWN,
-       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGGG},
+       kLoadShaderIndexUnknown, xenos::XE_GPU_TEXTURE_SWIZZLE_RGRG},
       // k_DXT3A_AS_1_1_1_1
       {DXGI_FORMAT_B4G4R4A4_UNORM, DXGI_FORMAT_B4G4R4A4_UNORM,
        kLoadShaderIndexDXT3AAs1111ToBGRA4, DXGI_FORMAT_UNKNOWN,
@@ -567,7 +567,6 @@ class D3D12TextureCache final : public TextureCache {
       struct {
         uint32_t is_signed : 1;
         uint32_t host_swizzle : 12;
-        uint32_t dimension : 2;
       };
 
       SRVDescriptorKey() : key(0) { static_assert_size(*this, sizeof(key)); }
@@ -585,13 +584,9 @@ class D3D12TextureCache final : public TextureCache {
       }
     };
 
-    ID3D12Resource* GetOrCreate3DAs2DResource(D3D12_RESOURCE_STATES end_state);
-
-    // track_usage: if false, texture won't participate in LRU cache eviction.
     explicit D3D12Texture(D3D12TextureCache& texture_cache,
                           const TextureKey& key, ID3D12Resource* resource,
-                          D3D12_RESOURCE_STATES resource_state,
-                          bool track_usage = true);
+                          D3D12_RESOURCE_STATES resource_state);
     ~D3D12Texture();
 
     ID3D12Resource* resource() const { return resource_.Get(); }
@@ -615,10 +610,6 @@ class D3D12TextureCache final : public TextureCache {
    private:
     Microsoft::WRL::ComPtr<ID3D12Resource> resource_;
     D3D12_RESOURCE_STATES resource_state_;
-
-    // Cached 2D view of the first slice, managed as a standalone texture
-    // object.
-    std::unique_ptr<D3D12Texture> texture_3d_as_2d_;
 
     // For bindful - indices in the non-shader-visible descriptor cache for
     // copying to the shader-visible heap (much faster than recreating, which,
@@ -742,8 +733,7 @@ class D3D12TextureCache final : public TextureCache {
       case xenos::FetchOpDimension::k1D:
       case xenos::FetchOpDimension::k2D:
         return resource_dimension == xenos::DataDimension::k1D ||
-               resource_dimension == xenos::DataDimension::k2DOrStacked ||
-               resource_dimension == xenos::DataDimension::k3D;
+               resource_dimension == xenos::DataDimension::k2DOrStacked;
       case xenos::FetchOpDimension::k3DOrStacked:
         return resource_dimension == xenos::DataDimension::k3D;
       case xenos::FetchOpDimension::kCube:
@@ -756,9 +746,8 @@ class D3D12TextureCache final : public TextureCache {
   // Returns the index of an existing of a newly created non-shader-visible
   // cached (for bindful) or a shader-visible global (for bindless) descriptor,
   // or UINT32_MAX if failed to create.
-  uint32_t FindOrCreateTextureDescriptor(D3D12Texture& texture,
-                                         xenos::DataDimension dimension,
-                                         bool is_signed, uint32_t host_swizzle);
+  uint32_t FindOrCreateTextureDescriptor(D3D12Texture& texture, bool is_signed,
+                                         uint32_t host_swizzle);
   void ReleaseTextureDescriptor(uint32_t descriptor_index);
   D3D12_CPU_DESCRIPTOR_HANDLE GetTextureDescriptorCPUHandle(
       uint32_t descriptor_index) const;

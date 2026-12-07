@@ -18,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -25,8 +26,10 @@
 #include "xenia/base/delegate.h"
 #include "xenia/base/exception_handler.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/util/game_info_database.h"
 #include "xenia/kernel/util/xlast.h"
+#include "xenia/kernel/xam/indie_game.h"
 #include "xenia/memory.h"
 #include "xenia/patcher/patcher.h"
 #include "xenia/patcher/plugin_loader.h"
@@ -52,6 +55,10 @@ namespace hid {
 class InputDriver;
 class InputSystem;
 }  // namespace hid
+namespace kernel::xam {
+class LiveFriends;
+struct LiveParty;
+}  // namespace kernel::xam
 namespace ui {
 class ImGuiDrawer;
 class Window;
@@ -60,7 +67,6 @@ class Window;
 
 namespace xe {
 
-constexpr fourcc_t kEmulatorSaveSignature = make_fourcc("XSAV");
 static constexpr std::string_view kDefaultGameSymbolicLink = "GAME:";
 static constexpr std::string_view kDefaultPartitionSymbolicLink = "D:";
 static constexpr std::string_view kDefaultUpdateSymbolicLink = "UPDATE:";
@@ -129,6 +135,16 @@ class Emulator {
   const std::optional<vfs::XbeMetadata>& xbox_game() const {
     return xbox_game_;
   }
+  // The indie game the XNA title launcher runs. Empty when the launcher
+  // started without one it can find.
+  const std::optional<kernel::xam::IndieGame>& indie_game() const {
+    return indie_game_;
+  }
+  // The indie game launched from a package outside the XNA title launcher's
+  // content, which the launcher opens under a game library name.
+  const std::optional<kernel::xam::IndieGame>& indie_package() const {
+    return indie_package_;
+  }
   // The title id and version of the executable XeFu is running. A title
   // update, or a game starting another executable, makes it differ from
   // xbox_game(), which still names the release. Empty until the title starts.
@@ -139,13 +155,17 @@ class Emulator {
   // Whether the original Xbox game stays in the drive for a launch of path, as
   // it does for the XeFu build xbox.xex picks.
   bool KeepsXboxGame(const std::filesystem::path& path) const;
-  // The title the running title's per-game config is kept under: the original
-  // Xbox game while XeFu runs it, none when XeFu runs without one.
+  // The title the running title's per-game config is kept under. XeFu's is the
+  // original Xbox game it runs or none without one. The XNA title launcher's
+  // is the indie game it runs.
   uint32_t game_config_title_id() const {
-    if (title_id() != kXeFuTitleId) {
-      return title_id();
+    if (title_id() == kXeFuTitleId) {
+      return xbox_game_ ? xbox_game_->title_id : 0;
     }
-    return xbox_game_ ? xbox_game_->title_id : 0;
+    if (title_id() == kernel::kXN_2002 && indie_game_) {
+      return indie_game_->title_id;
+    }
+    return title_id();
   }
 
   // Folder guest content is stored in.
@@ -208,6 +228,12 @@ class Emulator {
     return audio_media_player_.get();
   }
 
+  // The host's media apps, one of which the user picks to play their music.
+  // Null where the platform has no media sessions.
+  apu::HostMediaSession* host_media_session() const {
+    return host_media_session_.get();
+  }
+
   // GPU emulation for command list processing.
   gpu::GraphicsSystem* graphics_system() const {
     return graphics_system_.get();
@@ -235,6 +261,9 @@ class Emulator {
   kernel::util::GameInfoDatabase* game_info_database() const {
     return game_info_database_.get();
   }
+
+  // Everyone seen on the LAN, kept across titles.
+  kernel::xam::LiveFriends* live_friends() const { return live_friends_.get(); }
   // Bare-essentials init: memory, cpu, vfs, kernel state, input system shell.
   // Stores the subsystem factories but does not create graphics/audio or
   // attach input drivers — call SetupSubsystems for that, after any per-game
@@ -267,8 +296,12 @@ class Emulator {
   // Tears down all subsystems. Called by the destructor and by RelaunchTitle.
   void Shutdown();
 
-  // Mounts scratch, cache, and devkit drives based on cvars.
+  // Mounts the devkit drive when force_mount_devkit is set.
   void MountStandardDrives();
+
+  // Maps DEVKIT: and e: to the devkit folder under the storage root unless
+  // they're already mapped.
+  bool MountDevkitDrive();
 
   // Terminates the currently running title.
   X_STATUS TerminateTitle();
@@ -325,6 +358,10 @@ class Emulator {
   // image or an Xbox Original package, with |xbe_name| the game's file in it.
   X_STATUS LaunchXboxOriginal(const std::filesystem::path& path,
                               std::string_view xbe_name);
+
+  // Launches the indie game installed as the package at |path|, a folder or
+  // the package file, through the XNA title launcher.
+  X_STATUS LaunchIndieGame(const std::filesystem::path& path);
 
   // Launches a game from a disc archive file (.zar, etc).
   X_STATUS LaunchDiscArchive(const std::filesystem::path& path);
@@ -428,12 +465,6 @@ class Emulator {
   X_STATUS InstallContentPackage(const std::filesystem::path& path,
                                  ContentInstallEntry& installation_info);
 
-  void Pause();
-  void Resume();
-  bool is_paused() const { return paused_; }
-  bool SaveToFile(const std::filesystem::path& path);
-  bool RestoreFromFile(const std::filesystem::path& path);
-
   // Full in-process relaunch: terminates threads, Shutdown(), Setup(),
   // then launches with new params. Must be called from a non-guest thread.
   // keep_xbox_game leaves an original Xbox game in the drive for the XeFu
@@ -443,6 +474,10 @@ class Emulator {
                      std::vector<uint8_t> launch_data,
                      bool keep_xbox_game = true,
                      const std::string& package_path = {});
+
+  // Whether a title launch replaces the running title in-process rather than
+  // in a new process.
+  static bool CanRelaunchInProcess();
 
   // Stops the current title and returns the kernel to a fresh, idle state
   // (no title loaded). Must be called from a non-guest thread.
@@ -543,6 +578,11 @@ class Emulator {
 
   void WaitUntilExit();
 
+  // Reports a crash of the calling guest thread at pc, which fault describes,
+  // and halts it. For a fault the guest's handlers didn't take, outside the
+  // host exception handler.
+  [[noreturn]] void HaltCrashedGuestThread(uint32_t pc, std::string_view fault);
+
  public:
   xe::Delegate<uint32_t, const std::string_view> on_launch;
   // A relaunch's title failed to start.
@@ -553,6 +593,11 @@ class Emulator {
   xe::Delegate<> on_title_name_change;
   // A user signed in or out, or moved between signed in locally and to Live.
   xe::Delegate<> on_signin_changed;
+  // The running title's Live connection came up or went down.
+  xe::Delegate<> on_live_connection_changed;
+  // The Live session local users are in as a party, null for none, each time
+  // their presence changes.
+  xe::Delegate<const kernel::xam::LiveParty*> on_live_party;
   xe::Delegate<> on_terminate;
   xe::Delegate<> on_exit;
 
@@ -607,12 +652,17 @@ class Emulator {
   static void SetPersistentEmulatorFlags(uint64_t new_flags);
   static bool ExceptionCallbackThunk(Exception* ex, void* data);
   bool ExceptionCallback(Exception* ex);
+  // Logs a guest crash dump and tells the user.
+  void ReportGuestCrash(const std::string& crash_msg);
 
   std::string RemountAndResolveLaunchPath(const std::string& launch_path);
   std::string FindLaunchModule();
 
   // Applies the media_type cvar override, if any.
   void SetDeploymentType(XDeploymentType detected_type);
+
+  // Empties the title's cache: volume when it formats a cache partition.
+  void EmptyTitleCache();
 
   X_STATUS CompleteLaunch(const std::filesystem::path& path,
                           const std::string_view module_path);
@@ -645,6 +695,8 @@ class Emulator {
   // shown to XeFu as the disc. Persists across launches from xefu_path.
   std::filesystem::path xbox_disc_path_;
   std::optional<vfs::XbeMetadata> xbox_game_;
+  std::optional<kernel::xam::IndieGame> indie_game_;
+  std::optional<kernel::xam::IndieGame> indie_package_;
   mutable std::mutex inserted_disc_mutex_;
   std::optional<InsertedDisc> inserted_disc_;
   DiscPicker disc_picker_;
@@ -672,6 +724,8 @@ class Emulator {
 
   std::unique_ptr<cpu::Processor> processor_;
   std::unique_ptr<apu::AudioSystem> audio_system_;
+  // Outlives titles, as the user's pick does.
+  std::unique_ptr<apu::HostMediaSession> host_media_session_;
   std::unique_ptr<apu::AudioMediaPlayer> audio_media_player_;
   std::unique_ptr<gpu::GraphicsSystem> graphics_system_;
   std::unique_ptr<hid::InputSystem> input_system_;
@@ -688,9 +742,8 @@ class Emulator {
   std::optional<uint32_t> title_id_;  // Currently running title ID
   uint8_t current_disc_number_ = 0;
   std::unique_ptr<kernel::util::GameInfoDatabase> game_info_database_;
+  std::unique_ptr<kernel::xam::LiveFriends> live_friends_;
 
-  bool paused_;
-  bool restoring_;
   std::atomic<bool> relaunching_{false};
   bool boot_animation_requested_ = false;
   // Held across a launch and a whole relaunch so title teardown waits for a
@@ -699,7 +752,6 @@ class Emulator {
   // Relaunch requests so far, to drop one a newer request replaced while it
   // waited for the lock.
   std::atomic<uint64_t> relaunch_requests_{0};
-  threading::Fence restore_fence_;  // Fired on restore finish.
 
   // Persisted across Shutdown/Setup for relaunch.
   bool require_cpu_backend_ = false;

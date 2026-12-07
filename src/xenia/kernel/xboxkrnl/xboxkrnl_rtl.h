@@ -10,6 +10,7 @@
 #ifndef XENIA_KERNEL_XBOXKRNL_XBOXKRNL_RTL_H_
 #define XENIA_KERNEL_XBOXKRNL_XBOXKRNL_RTL_H_
 
+#include "xenia/cpu/ppc/ppc_context.h"
 #include "xenia/xbox.h"
 
 namespace xe {
@@ -40,6 +41,21 @@ constexpr uint32_t kContextFloatingPoint = 0x2;
 constexpr uint32_t kContextInteger = 0x4;
 constexpr uint32_t kContextVector = 0x10;
 
+// A whole guest CONTEXT is this big, through the last vector register.
+// 0xA40, which is also what the kernel's exception dispatch copies of one.
+constexpr uint32_t kContextSize = kContextVr + 128 * 16;
+
+// Writes the guest registers into a CONTEXT record, with the iar and lr given.
+void StoreContextRecord(uint8_t* record, const cpu::ppc::PPCContext* context,
+                        uint32_t iar, uint32_t lr);
+
+// Loads the guest registers from a CONTEXT record, returning its iar.
+uint32_t LoadContextRecord(const uint8_t* record,
+                           cpu::ppc::PPCContext* context);
+
+void xeRtlGetStackLimits(cpu::ppc::PPCContext* context, uint32_t* out_end,
+                         uint32_t* out_base);
+
 struct X_RTL_CRITICAL_SECTION;
 
 void xeRtlInitializeCriticalSection(X_RTL_CRITICAL_SECTION* cs,
@@ -47,6 +63,12 @@ void xeRtlInitializeCriticalSection(X_RTL_CRITICAL_SECTION* cs,
 X_STATUS xeRtlInitializeCriticalSectionAndSpinCount(X_RTL_CRITICAL_SECTION* cs,
                                                     uint32_t cs_ptr,
                                                     uint32_t spin_count);
+// RtlEnterCriticalSection and RtlLeaveCriticalSection for the current guest
+// thread: a contended enter waits like any guest kernel wait.
+void xeRtlEnterCriticalSection(X_RTL_CRITICAL_SECTION* cs);
+void xeRtlLeaveCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t cs_ptr);
+// The size of an RTL_CRITICAL_SECTION in guest memory.
+uint32_t xeRtlCriticalSectionSize();
 
 }  // namespace xboxkrnl
 }  // namespace kernel

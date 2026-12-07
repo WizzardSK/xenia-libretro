@@ -233,6 +233,10 @@ class ContentPackage {
 
   const std::filesystem::path& package_path() const { return package_path_; }
 
+  // Makes the package reachable through its root, once it's mounted and
+  // listed as open.
+  void LinkRoot();
+
  private:
   ContentPackage(KernelState* kernel_state, const std::string_view root_name,
                  const XCONTENT_AGGREGATE_DATA& data,
@@ -245,10 +249,13 @@ class ContentPackage {
   KernelState* kernel_state_;
   std::string root_name_;
   std::string device_path_;
+  // What the root links to, inside the device.
+  std::string root_target_;
   std::filesystem::path package_path_;
   XCONTENT_AGGREGATE_DATA content_data_;
   uint32_t license_;
   bool mounted_ = false;
+  bool linked_ = false;
 };
 
 class ContentManager {
@@ -276,6 +283,16 @@ class ContentManager {
   // The game library path of the release a ListLibraryContent record names.
   std::optional<std::filesystem::path> LibraryContentPath(
       const XCONTENT_AGGREGATE_DATA& data) const;
+  // Where indie games are installed, as the XNA title launcher's content.
+  std::filesystem::path IndieGamesPath() const;
+  // The package of the indie game the launcher's launch data names by
+  // |file_name|.
+  std::filesystem::path IndieGamePackagePath(std::string_view file_name) const;
+  // The name a release of the game library is opened under as content.
+  static std::string LibraryContentFileName(uint32_t title_id,
+                                            uint32_t version);
+  // Whether a package can be opened by |name|, which FATX has to allow.
+  static bool IsValidPackageFileName(std::string_view name);
 
   std::vector<XCONTENT_AGGREGATE_DATA> ListContentODD(
       const uint32_t device_id, const uint64_t xuid, const uint32_t title_id,
@@ -288,6 +305,11 @@ class ContentManager {
   // What any request for the content fails with because of its file name.
   X_RESULT CheckPackageName(const uint64_t xuid,
                             const XCONTENT_AGGREGATE_DATA& data);
+  // Where the package is or would be stored, under the content root and with
+  // backslashes, as XamContentCreate stores it.
+  X_RESULT ResolvePackageRelativePath(const uint64_t xuid,
+                                      const XCONTENT_AGGREGATE_DATA& data,
+                                      std::string& relative_path);
   bool ContentExists(const uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
   X_RESULT WriteContentHeaderFile(const uint64_t xuid,
                                   XCONTENT_AGGREGATE_DATA data);
@@ -332,6 +354,8 @@ class ContentManager {
                          const XCONTENT_AGGREGATE_DATA& data);
   std::filesystem::path ResolveGameUserContentPath(const uint64_t xuid);
   bool IsContentOpen(const std::filesystem::path& package_path) const;
+  // Whether content is open, or being opened, under |root_name|.
+  bool IsRootTaken(std::string_view root_name) const;
   void CloseOpenedFilesFromContent(const ContentPackage& package);
 
   uint64_t GetContentTotalSpace() const;
@@ -376,6 +400,8 @@ class ContentManager {
   // TODO(benvanik): remove use of global lock, it's bad here!
   xe::global_critical_region global_critical_region_;
   std::unordered_map<string_key_insensitive, ContentPackage*> open_packages_;
+  // Roots whose packages are mounting outside the lock, with the packages.
+  std::unordered_map<string_key_insensitive, std::filesystem::path> opening_;
 };
 
 }  // namespace xam

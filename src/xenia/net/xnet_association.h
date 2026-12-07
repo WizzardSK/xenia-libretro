@@ -24,6 +24,8 @@ namespace xe::net::secure {
 
 struct AssociationConfig {
   Address identity{};
+  // What online peer keys name this console by.
+  Address online_identity{};
   ProtectionKeys broadcast;
   Metadata metadata{};
   // Reason bytes carried by teardown packets.
@@ -64,12 +66,17 @@ class Associations {
   void Receive(const Frame& frame, uint64_t now_ms);
   void Tick(uint64_t now_ms);
   void Unregister(const KeyId& id, uint64_t now_ms);
+  // Moves the associations of |old_id| to |new_id|, whose credential is
+  // already in place.
+  void ReplaceKey(const KeyId& old_id, const KeyId& new_id);
   // Sends |reason| in place of the configured teardown reason when set.
   // |report| queues a Retired event.
   void Close(const Address& peer, const KeyId& id, uint64_t now_ms,
              std::optional<std::array<uint8_t, 4>> reason = std::nullopt,
              bool report = true);
   void Reset();
+  // While online this console names itself by its online identity.
+  void SetOnline(bool online);
   AssociationStatus Status(const Address& peer, const KeyId& id) const;
   std::vector<Frame> TakeOutbound();
   std::vector<AssociationEvent> TakeEvents();
@@ -82,7 +89,12 @@ class Associations {
   using PeerKey = std::pair<Address, KeyId>;
 
   Mac MachineOf(const Address& address) const;
-  bool SystemLinkKey(const KeyId& id) const;
+  bool UsableKey(const KeyId& id) const;
+  // The online identity for online peers and for every peer while online.
+  const Address& IdentityFor(const KeyId& id) const;
+  // Whether |address| names this console for key |id|. Online peers must name
+  // all of it.
+  bool NamesSelf(const Address& address, const KeyId& id) const;
   bool SameMachine(const Address& a, const Address& b) const;
   // The state of the MAC |peer| names, keyed by the XNADDR it was first named
   // by.
@@ -99,6 +111,7 @@ class Associations {
   void Retired(PeerKey key, bool report = true);
 
   AssociationConfig config_;
+  bool online_ = false;
   Mac local_{};
   std::map<PeerKey, std::unique_ptr<State>> states_;
   std::vector<Frame> outbound_;

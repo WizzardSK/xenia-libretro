@@ -1,8 +1,11 @@
 """File corpus: a plain open, opens of a path's target directory, which open
 the directory holding the last component and say whether that exists, failed
-opens, a file's basic information, times set on a file, a write past the end
-of a sized file, an overwritten file sized again and a rename to a \\?? path
-and back. Everything is under game:\\krnlgen, which the first scenario makes.
+opens, a file's basic information, times set on a file, a write time stamped
+by name and read back from its folder's listing, a write past the end
+of a sized file, an overwritten file sized again, a written file's size listed
+with its folder, a rename to a \\?? path and back, and names under
+\\System?? next to \\??. Everything is under
+game:\\krnlgen, which the first scenario makes.
 
 The target directory's handle is checked through its attributes. A failed
 open's handle is captured instead of closed. Basic information is captured
@@ -37,14 +40,17 @@ OPEN_TARGET_DIRECTORY = 0x4
 FILE_BASIC_INFORMATION = 4
 BASIC_INFORMATION_SIZE = 0x28
 FILE_RENAME_INFORMATION = 10
+FILE_DISPOSITION_INFORMATION = 13
 FILE_POSITION_INFORMATION = 14
 FILE_ALLOCATION_INFORMATION = 19
 FILE_END_OF_FILE_INFORMATION = 20
 FILE_NETWORK_OPEN_INFORMATION = 34
 NETWORK_OPEN_INFORMATION_SIZE = 0x38
+DIRECTORY_INFORMATION_SIZE = 0x100
 
 ROOT = 'game:\\krnlgen'
 FILE = ROOT + '\\file'
+SYSTEM_LINK = '\\System??\\xgsys:'
 
 
 def filetime(year, month, day, hour, minute, second, ticks):
@@ -63,24 +69,29 @@ REWRITE_TIME = filetime(2024, 6, 7, 8, 9, 13, 4567891)
 EVEN_WRITE_TIME = filetime(2025, 7, 8, 9, 10, 12, 1)
 
 
-def attributes(s, path):
-    """OBJECT_ATTRIBUTES naming `path` under \\??."""
-    text = s.string(path, 'path')
-    name = s.alloc(8, 'name', struct.pack('>HHI', len(path), len(path) + 1,
-                                          text.address))
+def ansi(s, text, name):
+    """An ANSI_STRING holding `text`."""
+    data = s.string(text, name)
+    return s.alloc(8, name, struct.pack('>HHI', len(text), len(text) + 1,
+                                        data.address))
+
+
+def attributes(s, path, root=DOS_DEVICES):
+    """OBJECT_ATTRIBUTES naming `path` under `root`, \\?? by default."""
     return s.alloc(0xC, 'attributes', struct.pack(
-        '>III', DOS_DEVICES, name.address, OBJ_CASE_INSENSITIVE))
+        '>III', root, ansi(s, path, 'name').address, OBJ_CASE_INSENSITIVE))
 
 
 def create(s, path, access, file_attributes, disposition, create_options,
            options=None, capture_status=True, capture_handle=False,
-           variable='handle'):
+           variable='handle', root=DOS_DEVICES):
     """NtCreateFile, or IoCreateFile with `options`. Returns the handle's
     Variable."""
     handle_out = s.alloc(4, 'handle')
     iosb = s.alloc(8, 'iosb')
-    args = [handle_out, access, attributes(s, path), iosb, 0, file_attributes,
-            FILE_SHARE_READ_WRITE, disposition, create_options]
+    args = [handle_out, access, attributes(s, path, root), iosb, 0,
+            file_attributes, FILE_SHARE_READ_WRITE, disposition,
+            create_options]
     export = 'NtCreateFile'
     if options is not None:
         export = 'IoCreateFile'
@@ -108,6 +119,14 @@ def query_attributes(s, handle, times=False, end_of_file=False):
     s.call('NtQueryInformationFile', handle, iosb, info,
            NETWORK_OPEN_INFORMATION_SIZE, FILE_NETWORK_OPEN_INFORMATION,
            capture=[iosb, part])
+
+
+def query_full_attributes(s, path, root=0):
+    """NtQueryFullAttributesFile, capturing the attributes."""
+    info = s.alloc(NETWORK_OPEN_INFORMATION_SIZE, 'network open information',
+                   fill=0)
+    s.call('NtQueryFullAttributesFile', attributes(s, path, root), info,
+           capture=[info + 0x30], name=f'attributes of {path}')
 
 
 def query_basic(s, handle, length=BASIC_INFORMATION_SIZE):
@@ -169,6 +188,22 @@ def read(s, handle, size):
     offset = s.alloc(8, 'read offset', fill=0)
     s.call('NtReadFile', handle, 0, 0, 0, iosb, data, size, offset,
            capture=[iosb, data.prefix(0x10), data + (size - 0x10)])
+
+
+def list_file(s, directory, mask, name, times=False):
+    """NtQueryDirectoryFile for `mask` from the start, capturing the end of
+    file listed and the name's length, or with `times` the four times instead.
+    FATX's Information isn't the point, so only the status is captured."""
+    iosb = s.alloc(8, 'list iosb')
+    info = s.alloc(DIRECTORY_INFORMATION_SIZE, 'directory information',
+                   fill=0)
+    if times:
+        parts = [(info + 0x8).prefix(0x20)]
+    else:
+        parts = [(info + 0x28).prefix(8), (info + 0x3C).prefix(4)]
+    s.call('NtQueryDirectoryFile', directory, 0, 0, 0, iosb, info,
+           DIRECTORY_INFORMATION_SIZE, ansi(s, mask, 'mask'), 1,
+           capture=[iosb.prefix(4), *parts], name=name)
 
 
 def rename(s, handle, root, path, name):
@@ -299,6 +334,41 @@ def build(corpus):
     query_attributes(s, handle, times=True)
     s.call('NtClose', handle)
 
+    # A write time stamped through a handle opened by name, as titles stamp
+    # the copies they cache, read back from the folder's listing, which
+    # FindFirstFile reads, as well as through handles.
+    s = corpus.scenario('stamp times listed with folder')
+    path = ROOT + '\\stamped'
+    access = GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE
+    handle = create(s, path, access, FILE_ATTRIBUTE_NORMAL,
+                    FILE_OVERWRITE_IF,
+                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                    capture_status=False)
+    write(s, handle)
+    set_times(s, handle, CREATION_TIME, ACCESS_TIME, REWRITE_TIME,
+              'set all times')
+    s.call('NtClose', handle)
+    directory = create(s, ROOT, GENERIC_READ | SYNCHRONIZE, 0, FILE_OPEN,
+                       FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                       variable='directory')
+    for write_time, name in (
+            (WRITE_TIME, 'stamp write time'),
+            (EVEN_WRITE_TIME, 'stamp write time past an even second')):
+        handle = create(s, path, access, 0, FILE_OPEN,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT)
+        set_times(s, handle, 0, 0, write_time, name)
+        query_attributes(s, handle, times=True)
+        list_file(s, directory, 'stamped', f'list while open, {name}',
+                  times=True)
+        s.call('NtClose', handle)
+        list_file(s, directory, 'stamped', f'list after close, {name}',
+                  times=True)
+    handle = create(s, path, GENERIC_READ | SYNCHRONIZE, 0, FILE_OPEN,
+                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT)
+    query_attributes(s, handle, times=True)
+    s.call('NtClose', handle)
+    s.call('NtClose', directory)
+
     s = corpus.scenario('set end of file')
     handle = create(s, FILE, GENERIC_WRITE | SYNCHRONIZE, 0, FILE_OPEN,
                     FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT)
@@ -344,6 +414,31 @@ def build(corpus):
     read(s, handle, 0x400)
     s.call('NtClose', handle)
 
+    # A new file's size listed with its folder after a write grows it, while
+    # the handle that wrote it is open and once it's closed. One left by an
+    # earlier run is deleted first, since one that's overwritten is sized
+    # differently.
+    s = corpus.scenario('list after write')
+    path = ROOT + '\\listed'
+    handle = create(s, path, GENERIC_WRITE | DELETE | SYNCHRONIZE,
+                    FILE_ATTRIBUTE_NORMAL, FILE_OPEN_IF,
+                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                    capture_status=False)
+    set_information(s, handle, FILE_DISPOSITION_INFORMATION, b'\x01',
+                    'delete', status_only=True)
+    s.call('NtClose', handle)
+    handle = create(s, path, GENERIC_WRITE | SYNCHRONIZE,
+                    FILE_ATTRIBUTE_NORMAL, FILE_CREATE,
+                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT)
+    write(s, handle, 0x300)
+    directory = create(s, ROOT, GENERIC_READ | SYNCHRONIZE, 0, FILE_OPEN,
+                       FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                       variable='directory')
+    list_file(s, directory, 'listed', 'list while open')
+    s.call('NtClose', handle)
+    list_file(s, directory, 'listed', 'list after close')
+    s.call('NtClose', directory)
+
     # A full \\?? name with no root, as XeFu renames, and back by a name under
     # the DOS devices root.
     s = corpus.scenario('rename')
@@ -358,6 +453,53 @@ def build(corpus):
         exists(s, ROOT + '\\to')
         exists(s, ROOT + '\\from')
     s.call('NtClose', source)
+
+    # Full names in \\?? and \\System??, the DOS devices directories of
+    # titles and of the system, and a link made in \\System?? to game:'s
+    # target. That link outlives the title, so it's deleted first in case an
+    # earlier run stopped short, and again at the end.
+    s = corpus.scenario('System?? names')
+    link_name = ansi(s, SYSTEM_LINK, 'link name')
+    s.call('ObDeleteSymbolicLink', link_name, void=True)
+    handle_out = s.alloc(4, 'link handle')
+    link = s.variable('link')
+    s.call('NtOpenSymbolicLinkObject', handle_out,
+           attributes(s, '\\??\\game:', 0), store=[(link, handle_out)])
+    target_text = s.alloc(0x100, 'target text', fill=0)
+    target = s.alloc(8, 'target', struct.pack('>HHI', 0, target_text.size,
+                                              target_text.address))
+    s.call('NtQuerySymbolicLinkObject', link, target)
+    s.call('NtClose', link)
+    s.call('ObCreateSymbolicLink', link_name, target)
+    for root, path in (
+            (0, '\\??\\' + FILE),
+            (0, '\\System??\\' + FILE),
+            (0, SYSTEM_LINK + '\\krnlgen\\file'),
+            (0, '\\sYSTEM??\\XGSYS:\\krnlgen\\file'),
+            (0, '\\??\\xgsys:\\krnlgen\\file'),
+            (DOS_DEVICES, 'xgsys:\\krnlgen\\file')):
+        query_full_attributes(s, path, root)
+    handle = create(s, SYSTEM_LINK + '\\krnlgen\\file',
+                    GENERIC_READ | SYNCHRONIZE, 0, FILE_OPEN,
+                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                    root=0)
+    s.call('NtClose', handle)
+    source = create(s, ROOT + '\\from', GENERIC_WRITE | DELETE | SYNCHRONIZE,
+                    FILE_ATTRIBUTE_NORMAL, FILE_OVERWRITE_IF,
+                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                    capture_status=False, variable='source')
+    rename(s, source, 0, SYSTEM_LINK + '\\krnlgen\\to',
+           'rename under \\System??')
+    exists(s, ROOT + '\\to')
+    rename(s, source, DOS_DEVICES, ROOT + '\\from', 'rename back')
+    s.call('NtClose', source)
+    s.call('ObDeleteSymbolicLink', link_name)
+    query_full_attributes(s, SYSTEM_LINK + '\\krnlgen\\file')
+
+    s = corpus.scenario('full attributes of missing names')
+    for path in (ROOT + '\\missing', ROOT + '\\missing\\file',
+                 'xgnone:\\file', 'xgnone:'):
+        query_full_attributes(s, path, DOS_DEVICES)
 
     # The size is checked before anything is read, so nothing is mounted.
     s = corpus.scenario('StfsCreateDevice wrong size')

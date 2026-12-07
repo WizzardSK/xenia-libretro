@@ -436,21 +436,128 @@ add_library(imgui STATIC
 target_include_directories(imgui PUBLIC imgui PRIVATE stb)
 
 # ==============================================================================
-# mbedtls (crypto modules only, chosen in mbedtls-xenia/xenia_mbedtls_config.h)
+# libjuice (ICE connections between Xenia instances over the internet)
+# ==============================================================================
+add_library(juice STATIC
+  libjuice/src/addr.c
+  libjuice/src/agent.c
+  libjuice/src/base64.c
+  libjuice/src/conn.c
+  libjuice/src/conn_mux.c
+  libjuice/src/conn_poll.c
+  libjuice/src/conn_thread.c
+  libjuice/src/const_time.c
+  libjuice/src/crc32.c
+  libjuice/src/hash.c
+  libjuice/src/hmac.c
+  libjuice/src/ice.c
+  libjuice/src/juice.c
+  libjuice/src/log.c
+  libjuice/src/random.c
+  libjuice/src/stun.c
+  libjuice/src/tcp.c
+  libjuice/src/timestamp.c
+  libjuice/src/turn.c
+  libjuice/src/udp.c
+)
+target_include_directories(juice PUBLIC libjuice/include
+  PRIVATE libjuice/include/juice)
+target_compile_definitions(juice PUBLIC JUICE_STATIC
+  PRIVATE NO_SERVER USE_NETTLE=0)
+if(WIN32)
+  target_link_libraries(juice PRIVATE bcrypt ws2_32)
+else()
+  find_package(Threads REQUIRED)
+  target_link_libraries(juice PRIVATE Threads::Threads)
+endif()
+
+# ==============================================================================
+# miniupnpc (UPnP port mappings for play over the internet)
+# ==============================================================================
+add_library(miniupnpc STATIC
+  miniupnp/miniupnpc/src/addr_is_reserved.c
+  miniupnp/miniupnpc/src/connecthostport.c
+  miniupnp/miniupnpc/src/igd_desc_parse.c
+  miniupnp/miniupnpc/src/minisoap.c
+  miniupnp/miniupnpc/src/minissdpc.c
+  miniupnp/miniupnpc/src/miniupnpc.c
+  miniupnp/miniupnpc/src/miniwget.c
+  miniupnp/miniupnpc/src/minixml.c
+  miniupnp/miniupnpc/src/portlistingparse.c
+  miniupnp/miniupnpc/src/receivedata.c
+  miniupnp/miniupnpc/src/upnpcommands.c
+  miniupnp/miniupnpc/src/upnpdev.c
+  miniupnp/miniupnpc/src/upnperrors.c
+  miniupnp/miniupnpc/src/upnpreplyparse.c
+)
+# The header miniupnpc's own build generates, with its version.
+function(xe_miniupnpc_strings)
+  file(STRINGS miniupnp/miniupnpc/VERSION version LIMIT_COUNT 1)
+  string(STRIP "${version}" PROJECT_VERSION)
+  configure_file(miniupnp/miniupnpc/miniupnpcstrings.h.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/miniupnpc/miniupnpcstrings.h)
+endfunction()
+xe_miniupnpc_strings()
+target_include_directories(miniupnpc PUBLIC miniupnp/miniupnpc/include
+  PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/miniupnpc)
+target_compile_definitions(miniupnpc PUBLIC MINIUPNP_STATICLIB)
+if(WIN32)
+  target_compile_definitions(miniupnpc PRIVATE
+    _CRT_SECURE_NO_WARNINGS _WINSOCK_DEPRECATED_NO_WARNINGS)
+  target_link_libraries(miniupnpc PRIVATE ws2_32 iphlpapi)
+else()
+  target_compile_definitions(miniupnpc PRIVATE
+    MINIUPNPC_SET_SOCKET_TIMEOUT MINIUPNPC_GET_SRC_ADDR
+    _BSD_SOURCE _DEFAULT_SOURCE)
+  if(APPLE)
+    target_compile_definitions(miniupnpc PRIVATE _DARWIN_C_SOURCE)
+  else()
+    target_compile_definitions(miniupnpc PRIVATE _XOPEN_SOURCE=600)
+  endif()
+endif()
+
+# ==============================================================================
+# mbedtls (modules chosen in mbedtls-xenia/xenia_mbedtls_config.h)
 # ==============================================================================
 add_library(mbedtls STATIC
   mbedtls/library/aes.c
+  mbedtls/library/asn1parse.c
+  mbedtls/library/asn1write.c
+  mbedtls/library/base64.c
   mbedtls/library/bignum.c
   mbedtls/library/bignum_core.c
+  mbedtls/library/cipher.c
+  mbedtls/library/cipher_wrap.c
   mbedtls/library/constant_time.c
   mbedtls/library/des.c
   mbedtls/library/dhm.c
+  mbedtls/library/ecdh.c
+  mbedtls/library/ecdsa.c
+  mbedtls/library/ecp.c
+  mbedtls/library/ecp_curves.c
+  mbedtls/library/gcm.c
+  mbedtls/library/hkdf.c
   mbedtls/library/md.c
   mbedtls/library/md5.c
+  mbedtls/library/oid.c
+  mbedtls/library/pem.c
+  mbedtls/library/pk.c
+  mbedtls/library/pk_ecc.c
+  mbedtls/library/pk_wrap.c
+  mbedtls/library/pkparse.c
   mbedtls/library/platform_util.c
+  mbedtls/library/rsa.c
+  mbedtls/library/rsa_alt_helpers.c
   mbedtls/library/sha1.c
   mbedtls/library/sha256.c
   mbedtls/library/sha512.c
+  mbedtls/library/ssl_ciphersuites.c
+  mbedtls/library/ssl_client.c
+  mbedtls/library/ssl_msg.c
+  mbedtls/library/ssl_tls.c
+  mbedtls/library/ssl_tls12_client.c
+  mbedtls/library/x509.c
+  mbedtls/library/x509_crt.c
 )
 target_include_directories(mbedtls PUBLIC mbedtls/include mbedtls-xenia)
 target_compile_definitions(mbedtls PUBLIC
@@ -482,6 +589,20 @@ add_library(pugixml STATIC
   pugixml/src/pugixml.cpp
 )
 target_include_directories(pugixml PUBLIC pugixml/src)
+
+# ==============================================================================
+# secp256k1 (BIP-340 signatures for Nostr)
+# ==============================================================================
+add_library(secp256k1 STATIC
+  secp256k1/src/secp256k1.c
+  secp256k1/src/precomputed_ecmult.c
+  secp256k1/src/precomputed_ecmult_gen.c
+)
+target_include_directories(secp256k1 PUBLIC secp256k1/include)
+target_compile_definitions(secp256k1
+  PRIVATE ENABLE_MODULE_EXTRAKEYS=1 ENABLE_MODULE_SCHNORRSIG=1
+  PUBLIC SECP256K1_STATIC
+)
 
 # ==============================================================================
 # snappy
@@ -987,6 +1108,32 @@ add_library(libavformat STATIC
 target_link_libraries(libavformat PRIVATE libavutil libavcodec)
 ffmpeg_common(libavformat)
 
+# --- libswresample ---
+add_library(libswresample STATIC
+  FFmpeg/libswresample/audioconvert.c
+  FFmpeg/libswresample/dither.c
+  FFmpeg/libswresample/options.c
+  FFmpeg/libswresample/rematrix.c
+  FFmpeg/libswresample/resample.c
+  FFmpeg/libswresample/resample_dsp.c
+  FFmpeg/libswresample/swresample.c
+  FFmpeg/libswresample/swresample_frame.c
+  FFmpeg/libswresample/version.c
+)
+# aarch64 platform files (x86 SIMD needs x86asm, which is off)
+if(XE_TARGET_AARCH64 AND XE_HAS_GAS_ASM)
+  target_sources(libswresample PRIVATE
+    FFmpeg/libswresample/aarch64/audio_convert_init.c
+    FFmpeg/libswresample/aarch64/resample_init.c
+  )
+  xe_add_gas_sources(libswresample
+    FFmpeg/libswresample/aarch64/audio_convert_neon.S
+    FFmpeg/libswresample/aarch64/resample.S
+  )
+endif()
+target_link_libraries(libswresample PRIVATE libavutil)
+ffmpeg_common(libswresample)
+
 # spirv_to_dxil (Mesa, NIR based SPIR-V to DXIL) is the D3D12 guest shader
 # backend. Mesa is meson only, so it is built out of tree by meson and linked
 # statically (no runtime DLL, matching the rest of xenia). libspirv_to_dxil.a
@@ -1071,6 +1218,9 @@ if(WIN32)
   set(_xe_s2d_meson_args
     --default-library=static --buildtype=release
     -Dspirv-to-dxil=true
+    # Mesa's SPIR-V disassembly debug output needs SPIRV-Tools, which the
+    # static link below doesn't include.
+    -Dspirv-tools=disabled
     -Dgallium-drivers= -Dvulkan-drivers= -Dplatforms=
     -Dglx=disabled -Degl=disabled -Dgbm=disabled
     -Dopengl=false -Dgles1=disabled -Dgles2=disabled

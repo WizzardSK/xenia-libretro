@@ -40,6 +40,7 @@ KEY_IMPORT_LIBRARIES = 0x000103FF
 KEY_DEFAULT_STACK_SIZE = 0x00020200
 KEY_SYSTEM_FLAGS = 0x00030000
 KEY_EXECUTION_INFO = 0x00040006
+KEY_LAN_KEY = 0x00040404
 
 PE_SECTION_FLAGS = {
     SECTION_CODE: 0x60000020,      # code, execute, read
@@ -48,6 +49,8 @@ PE_SECTION_FLAGS = {
 }
 PE_SECTION_NAMES = {SECTION_CODE: b'.text', SECTION_DATA: b'.data',
                     SECTION_READONLY: b'.rdata'}
+# The function entries the kernel's RtlLookupFunctionEntry searches.
+PE_EXCEPTION_DIRECTORY = 3
 
 XAM = 'xam.xex'
 XBOXKRNL = 'xboxkrnl.exe'
@@ -134,8 +137,10 @@ class Imports:
         return header, len(records), digest
 
 
-def _pe_header(load_address, entry, page_types):
-    """PE headers for page 0, with one section per run of same-typed pages."""
+def _pe_header(load_address, entry, page_types, directories):
+    """PE headers for page 0, with one section per run of same-typed pages
+    and the data directories `directories` maps from their index to an
+    (address, size) pair."""
     runs = []
     for index, kind in enumerate(page_types, start=1):
         if runs and runs[-1][0] == kind:
@@ -171,6 +176,9 @@ def _pe_header(load_address, entry, page_types):
                      0,
                      0x40000, 0x40000, 0x100000, 0x1000,
                      0, 16)
+    for index, (address, size) in (directories or {}).items():
+        struct.pack_into('<II', page, optional + 0x60 + 8 * index,
+                         address - load_address, size)
     sections = optional + 0xE0
     for i, (kind, first, count) in enumerate(runs):
         struct.pack_into('<8sIIIIIIHHI', page, sections + 40 * i,
@@ -182,9 +190,11 @@ def _pe_header(load_address, entry, page_types):
 
 
 def build(load_address, entry, pages, title_id=0xFFFF7E57, stack_size=0x40000,
-          imports=None):
+          imports=None, directories=None, lan_key=None):
     """Returns the XEX2 file for `pages`, a list of (section type, bytes), with
-    the import records of `imports` if given."""
+    the import records of `imports` if given. `directories` maps a PE data
+    directory's index, such as PE_EXCEPTION_DIRECTORY, to the guest address
+    and size of its data. `lan_key` is the 16-byte System Link key."""
     page_types = [kind for kind, _ in pages]
     if imports:
         offset = imports.base - load_address - PAGE_SIZE
@@ -193,7 +203,7 @@ def build(load_address, entry, pages, title_id=0xFFFF7E57, stack_size=0x40000,
         if (kind != SECTION_CODE or
                 data[start:start + len(imports.data())] != imports.data()):
             raise ValueError('import records are not at their base in code')
-    blocks = [_pe_header(load_address, entry, page_types)]
+    blocks = [_pe_header(load_address, entry, page_types, directories)]
     for kind, data in pages:
         if len(data) > PAGE_SIZE:
             raise ValueError('page data larger than a page')
@@ -221,6 +231,10 @@ def build(load_address, entry, pages, title_id=0xFFFF7E57, stack_size=0x40000,
         (KEY_SYSTEM_FLAGS, 0),
         (KEY_EXECUTION_INFO, execution_info),
     ]
+    if lan_key is not None:
+        if len(lan_key) != 16:
+            raise ValueError('a LAN key is 16 bytes')
+        headers.append((KEY_LAN_KEY, bytes(lan_key)))
     import_count, import_digest = 0, bytes(20)
     if imports:
         import_header, import_count, import_digest = imports.header()

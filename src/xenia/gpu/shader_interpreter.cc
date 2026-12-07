@@ -531,20 +531,12 @@ void ShaderInterpreter::ExecuteAluInstruction(ucode::AluInstruction instr) {
         vector_result[2] *= 2.0f;
       } break;
       case ucode::AluVectorOpcode::kMax4: {
-        if (std::isgreaterequal(vector_operands[0][0], vector_operands[0][1]) &&
-            std::isgreaterequal(vector_operands[0][0], vector_operands[0][2]) &&
-            std::isgreaterequal(vector_operands[0][0], vector_operands[0][3])) {
-          vector_result[0] = vector_operands[0][0];
-        } else if (std::isgreaterequal(vector_operands[0][1],
-                                       vector_operands[0][2]) &&
-                   std::isgreaterequal(vector_operands[0][1],
-                                       vector_operands[0][3])) {
-          vector_result[0] = vector_operands[0][1];
-        } else if (std::isgreaterequal(vector_operands[0][2],
-                                       vector_operands[0][3])) {
-          vector_result[0] = vector_operands[0][2];
-        } else {
-          vector_result[0] = vector_operands[0][3];
+        // W, then Z, Y and X replacing it if greater than or equal.
+        vector_result[0] = vector_operands[0][3];
+        for (uint32_t i = 3; i-- > 0;) {
+          if (std::isgreaterequal(vector_operands[0][i], vector_result[0])) {
+            vector_result[0] = vector_operands[0][i];
+          }
         }
         replicate_vector_result_x = true;
       } break;
@@ -750,10 +742,9 @@ void ShaderInterpreter::ExecuteAluInstruction(ucode::AluInstruction instr) {
               : 0.0f;
     } break;
     case ucode::AluScalarOpcode::kMulsPrev2: {
-      if (state_.previous_scalar == -FLT_MAX ||
-          !std::isfinite(state_.previous_scalar) ||
-          !std::isfinite(scalar_operands[1]) ||
-          std::islessequal(scalar_operands[1], 0.0f)) {
+      // ps > -FLT_MAX and src0.b > 0.
+      if (!std::isgreater(state_.previous_scalar, -FLT_MAX) ||
+          !std::isgreater(scalar_operands[1], 0.0f)) {
         state_.previous_scalar = -FLT_MAX;
       } else {
         // Direct3D 9 behavior (0 or denormal * anything = +0).

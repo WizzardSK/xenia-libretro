@@ -148,7 +148,7 @@ constexpr uint8_t kQosRejectedFlags = 0x20;
 
 bool ValidExchange(const Exchange& exchange) {
   if ((!SystemLinkKeyId(exchange.id, false) &&
-       !SystemLinkKeyId(exchange.id, true)) ||
+       !SystemLinkKeyId(exchange.id, true) && !OnlineKeyId(exchange.id)) ||
       !ValidSpi(exchange.initiator_spi) || !(exchange.hops & 0xFF)) {
     return false;
   }
@@ -172,6 +172,17 @@ Sha1Digest HmacSha1(std::span<const uint8_t> key,
   mbedtls_md_hmac_finish(&context, digest.data());
   mbedtls_md_free(&context);
   return digest;
+}
+
+std::vector<uint8_t> TripleDesCbc(const std::array<uint8_t, 24>& key,
+                                  const Block& iv,
+                                  std::span<const uint8_t> input,
+                                  bool encrypt) {
+  return Cbc(key, iv, input, encrypt, true);
+}
+
+bool ConstantTimeEqual(std::span<const uint8_t> a, std::span<const uint8_t> b) {
+  return Equal(a, b);
 }
 
 std::optional<ProtectionKeys> DeriveBroadcast(
@@ -200,10 +211,13 @@ std::optional<ProtectionKeys> DeriveBroadcast(
 
 RegistrationKeys DeriveRegistration(const Key& broadcast_auth, const KeyId& id,
                                     const Key& key) {
+  const Key& hmac_key = SystemLinkKeyId(id, false) || SystemLinkKeyId(id, true)
+                            ? broadcast_auth
+                            : key;
   KeyId counter_id = id;
-  auto first = HmacSha1(broadcast_auth, {counter_id, key});
+  auto first = HmacSha1(hmac_key, {counter_id, key});
   ++counter_id[0];
-  auto second = HmacSha1(broadcast_auth, {counter_id, key});
+  auto second = HmacSha1(hmac_key, {counter_id, key});
   RegistrationKeys result;
   std::copy_n(first.begin(), 16, result.authentication.begin());
   std::copy_n(first.begin() + 16, 4, result.cipher.begin());

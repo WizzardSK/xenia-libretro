@@ -10,8 +10,10 @@
 #ifndef XENIA_KERNEL_XAM_XAM_UI_H_
 #define XENIA_KERNEL_XAM_XAM_UI_H_
 
+#include <algorithm>
 #include <functional>
 #include <string>
+#include <string_view>
 
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/xam.h"
@@ -34,29 +36,8 @@ namespace xam {
 extern std::function<void(const std::string& title, const std::string& answer)>
     xam_message_box_notice;
 
-class XamDialog : public xe::ui::ImGuiDialog {
- public:
-  void set_close_callback(std::function<void()> close_callback) {
-    close_callback_ = close_callback;
-  }
-
- protected:
-  XamDialog(xe::ui::ImGuiDrawer* imgui_drawer)
-      : xe::ui::ImGuiDialog(imgui_drawer) {}
-
-  virtual ~XamDialog() {};
-
-  void OnClose() override {
-    if (close_callback_) {
-      close_callback_();
-    }
-  }
-
- private:
-  std::function<void()> close_callback_ = nullptr;
-};
-
-// XamDialog with gamepad support for game-triggered dialogs
+// XAM dialog for a title. Holds the title's input while open and hides the
+// buttons held when it closes until they're released.
 class XamGamepadDialog : public xe::ui::ImGuiGamepadDialog {
  public:
   void set_close_callback(std::function<void()> close_callback) {
@@ -98,9 +79,16 @@ class MessageBoxDialog : public XamGamepadDialog {
   }
 
   uint32_t chosen_button() const { return chosen_button_; }
+  // Closed with B or Escape, without choosing a button
+  bool cancelled() const { return cancelled_; }
 
   void OnDraw(ImGuiIO& io) override;
   virtual ~MessageBoxDialog() {}
+
+ protected:
+  std::string GetLogTitle() const override { return title_; }
+  std::string GetLogText() const override;
+  std::string GetLogResult() const override;
 
  private:
   bool has_opened_ = false;
@@ -109,6 +97,7 @@ class MessageBoxDialog : public XamGamepadDialog {
   std::vector<std::string> buttons_;
   uint32_t default_button_ = 0;
   uint32_t chosen_button_ = 0;
+  bool cancelled_ = false;
 };
 
 class KeyboardInputDialog : public XamGamepadDialog {
@@ -121,7 +110,7 @@ class KeyboardInputDialog : public XamGamepadDialog {
         title_(title),
         description_(description),
         default_text_(default_text),
-        max_length_(max_length),
+        max_chars_(max_length ? max_length - 1 : 0),
         text_buffer_() {
     if (!title_.size()) {
       if (!description_.size()) {
@@ -132,9 +121,9 @@ class KeyboardInputDialog : public XamGamepadDialog {
       }
     }
     text_ = default_text;
-    text_buffer_.resize(max_length);
-    xe::string_util::copy_truncating(text_buffer_.data(), default_text_,
-                                     text_buffer_.size());
+    // A UTF-16 code unit takes at most 3 bytes of UTF-8.
+    text_buffer_.resize(max_chars_ * 3 + 1);
+    CopyText(default_text_);
   }
   virtual ~KeyboardInputDialog() {}
 
@@ -143,13 +132,27 @@ class KeyboardInputDialog : public XamGamepadDialog {
 
   void OnDraw(ImGuiIO& io) override;
 
+ protected:
+  std::string GetLogTitle() const override { return title_; }
+  std::string GetLogText() const override;
+  std::string GetLogResult() const override;
+  // Enters the default text, as pressing OK straight away would.
+  void OnUnattendedDismiss() override {
+    text_ = text_buffer_.data();
+    cancelled_ = false;
+  }
+
  private:
+  // Copies the whole characters of |text| that fit in the title's buffer.
+  void CopyText(std::string_view text);
+
   bool has_opened_ = false;
   bool focus_set_ = false;
   std::string title_;
   std::string description_;
   std::string default_text_;
-  size_t max_length_ = 0;
+  // UTF-16 code units the title's buffer holds, without the terminator.
+  size_t max_chars_ = 0;
   std::vector<char> text_buffer_;
   std::string text_ = "";
   bool cancelled_ = true;
@@ -162,10 +165,6 @@ bool xeDrawProfileContent(xe::ui::ImGuiDrawer* imgui_drawer,
                           std::function<bool()> context_menu,
                           std::function<void()> on_profile_change,
                           uint64_t* selected_xuid);
-
-// Picks an installed indie game, or reports that there are none.
-bool xeXamChooseIndieGame(std::string* file_name, uint32_t* device_id,
-                          std::string* display_name);
 
 }  // namespace xam
 }  // namespace kernel

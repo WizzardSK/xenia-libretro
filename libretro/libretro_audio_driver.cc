@@ -116,7 +116,7 @@ void LibretroAudioDriver::Resample(const float* in, size_t frames) {
 }
 
 void LibretroAudioDriver::SubmitFrame(float* samples) {
-  if (!paused_) {
+  {
     // Up to 768 frames (the media player's stereo) in up to 6 channels.
     float out[768 * 6];
     const size_t frames = channel_samples_;
@@ -196,8 +196,6 @@ size_t LibretroAudioDriver::MixInto(float* mix, size_t samples) {
   return total;
 }
 
-void LibretroAudioDriver::Pause() { paused_ = true; }
-void LibretroAudioDriver::Resume() { paused_ = false; }
 void LibretroAudioDriver::SetVolume(float volume) { volume_ = volume; }
 
 // ---- LibretroAudioSystem --------------------------------------------------

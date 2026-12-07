@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "xenia/base/logging.h"
+#include "xenia/base/string.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
@@ -709,18 +710,19 @@ DECLARE_XBOXKRNL_EXPORT1(ObReferenceObject, kNone, kImplemented);
 
 void xeObStripDosDevicesPrefix(std::string& path) {
   // Bytes, as a guest name need not be valid UTF-8.
+  constexpr std::string_view kSystemDosDevices = "\\System??\\";
   if (path.starts_with("\\??\\")) {
     path.erase(0, 4);
+  } else if (path.size() >= kSystemDosDevices.size() &&
+             !xe_strncasecmp(path.c_str(), kSystemDosDevices.data(),
+                             kSystemDosDevices.size())) {
+    path.erase(0, kSystemDosDevices.size());
   }
 }
 
 std::string xeObSymbolicLinkName(const std::string_view name) {
   auto path = xe::utf8::canonicalize_guest_path(name);
   xeObStripDosDevicesPrefix(path);
-
-  if (xe::utf8::starts_with_case(path, "\\System??\\")) {
-    path.erase(0, 10);
-  }
   return path;
 }
 
@@ -730,6 +732,13 @@ dword_result_t ObCreateSymbolicLink_entry(pointer_t<X_ANSI_STRING> path_ptr,
       xeObSymbolicLinkName(util::TranslateAnsiPath(kernel_memory(), path_ptr));
   auto target = xe::utf8::canonicalize_guest_path(
       util::TranslateAnsiPath(kernel_memory(), target_ptr));
+
+  // A link to a cache partition reaches the file system on it.
+  if (xe::utf8::equal_case(target, "\\Device\\Harddisk0\\Cache0")) {
+    target = "\\Device\\cache0";
+  } else if (xe::utf8::equal_case(target, "\\Device\\Harddisk0\\Cache1")) {
+    target = "\\Device\\cache1";
+  }
 
   // 4D5307DC expects success.
   if (kernel_state()->file_system()->FindSymbolicLink(path, target)) {
@@ -748,7 +757,7 @@ dword_result_t ObDeleteSymbolicLink_entry(pointer_t<X_ANSI_STRING> path_ptr) {
   auto path =
       xeObSymbolicLinkName(util::TranslateAnsiPath(kernel_memory(), path_ptr));
   if (!kernel_state()->file_system()->UnregisterSymbolicLink(path)) {
-    return X_STATUS_UNSUCCESSFUL;
+    return X_STATUS_OBJECT_NAME_NOT_FOUND;
   }
 
   return X_STATUS_SUCCESS;

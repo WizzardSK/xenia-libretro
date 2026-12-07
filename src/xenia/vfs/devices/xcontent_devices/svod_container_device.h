@@ -24,12 +24,16 @@ namespace vfs {
 class SvodContainerDevice : public XContentContainerDevice {
  public:
   SvodContainerDevice(const std::string_view mount_path,
-                      const std::filesystem::path& host_path);
+                      const std::filesystem::path& host_path,
+                      std::unique_ptr<XContentContainerHeader> header,
+                      size_t files_size);
   ~SvodContainerDevice() override;
 
   bool is_read_only() const override { return true; }
 
   bool supports_concurrent_io() const override { return true; }
+
+  bool is_gdfx() const override { return true; }
 
   uint32_t component_name_max_length() const override { return 255; }
 

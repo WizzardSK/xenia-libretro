@@ -196,7 +196,6 @@ X_STATUS XmaDecoder::Setup(kernel::KernelState* kernel_state) {
               ->GetIdleProcess()));  // this one doesnt need any process
                                      // actually. never calls any guest code
   worker_thread_->set_name("XMA Decoder");
-  worker_thread_->set_can_debugger_suspend(true);
   worker_thread_->Create();
 
   return X_STATUS_SUCCESS;
@@ -210,15 +209,10 @@ void XmaDecoder::WorkerThreadMain() {
       did_work = contexts_[n]->Work() || did_work;
     }
 
-    if (paused_) {
-      pause_fence_.Signal();
-      resume_fence_.Wait();
-    }
-
     if (did_work) {
       continue;
     }
-    xe::threading::Wait(work_event_.get(), false);
+    xe::threading::Wait(work_event_.get());
   }
 }
 
@@ -229,13 +223,9 @@ void XmaDecoder::Shutdown() {
     work_event_->Set();
   }
 
-  if (paused_) {
-    Resume();
-  }
-
   if (worker_thread_) {
     // Wait for work thread.
-    xe::threading::Wait(worker_thread_->thread(), false);
+    xe::threading::Wait(worker_thread_->thread());
     worker_thread_.reset();
   }
 
@@ -267,6 +257,8 @@ uint32_t XmaDecoder::AllocateContext() {
   XmaContext& context = *contexts_[index];
   assert_false(context.is_allocated());
   context.set_is_allocated(true);
+  std::memset(memory()->TranslateVirtual(context.guest_ptr()), 0,
+              sizeof(XMA_CONTEXT_DATA));
   return context.guest_ptr();
 }
 
@@ -396,24 +388,6 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
 #pragma warning(suppress : 4065)
     }
   }
-}
-
-void XmaDecoder::Pause() {
-  if (paused_) {
-    return;
-  }
-  paused_ = true;
-
-  pause_fence_.Wait();
-}
-
-void XmaDecoder::Resume() {
-  if (!paused_) {
-    return;
-  }
-  paused_ = false;
-
-  resume_fence_.Signal();
 }
 
 }  // namespace apu

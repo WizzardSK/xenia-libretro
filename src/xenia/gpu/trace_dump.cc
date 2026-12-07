@@ -211,6 +211,22 @@ bool TraceDump::CaptureToPng(const std::filesystem::path& png_path) {
   return true;
 }
 
+void TraceDump::AwaitGuestMemoryWrites(uint32_t base, uint32_t size) {
+  // Playback waits for command translation but not for the GPU so resolves
+  // can still be queued.
+  CommandProcessor* command_processor = graphics_system_->command_processor();
+  bool completed = false;
+  threading::Fence fence;
+  command_processor->CallInThread([&]() {
+    completed = command_processor->AwaitGuestMemoryWrites(base, size);
+    fence.Signal();
+  });
+  fence.Wait();
+  if (!completed) {
+    XELOGE("Trace dump: GPU work did not complete before the memory readback");
+  }
+}
+
 int TraceDump::Run() {
   int capture_frame = cvars::trace_dump_capture_frame;
   if (capture_frame < 0) {
@@ -265,6 +281,8 @@ int TraceDump::Run() {
       EndHostCapture();
     }
     if (i == cvars::trace_dump_memory_frame) {
+      AwaitGuestMemoryWrites(cvars::trace_dump_memory_base,
+                             cvars::trace_dump_memory_size);
       std::filesystem::path mem_path = base_output_path_;
       mem_path.replace_filename(mem_path.stem().concat("_mem.bin"));
       auto mem_handle = filesystem::OpenFile(mem_path, "wb");
@@ -286,6 +304,8 @@ int TraceDump::Run() {
       frame_path.replace_filename(frame_path.stem().concat(suffix));
       CaptureToPng(frame_path);
       if (cvars::trace_dump_memory_series) {
+        AwaitGuestMemoryWrites(cvars::trace_dump_memory_base,
+                               cvars::trace_dump_memory_size);
         std::filesystem::path mem_path = base_output_path_;
         char mem_suffix[40];
         std::snprintf(mem_suffix, sizeof(mem_suffix), "_f%05d_mem.bin", i);

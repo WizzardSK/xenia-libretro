@@ -72,7 +72,8 @@ target_include_directories(xenia-libretro PRIVATE
   ${PROJECT_SOURCE_DIR}/third_party/Vulkan-Headers/include
 )
 # The core's version is the xenia-edge release it is merged from (its releases
-# are named by commit), from upstream.version, updated with each merge
+# are named by date and build, earlier ones by commit), from upstream.version,
+# updated with each merge
 file(STRINGS ${PROJECT_SOURCE_DIR}/upstream.version _xe_upstream_version LIMIT_COUNT 1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   ${PROJECT_SOURCE_DIR}/upstream.version)

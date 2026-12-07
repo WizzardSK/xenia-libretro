@@ -43,6 +43,12 @@ using PlatformHmac = std::function<bool(std::span<const uint8_t>, Sha1Digest&)>;
 
 Sha1Digest HmacSha1(std::span<const uint8_t> key,
                     std::initializer_list<std::span<const uint8_t>> parts);
+// Triple DES in CBC mode, |input| a whole number of blocks.
+std::vector<uint8_t> TripleDesCbc(const std::array<uint8_t, 24>& key,
+                                  const Block& iv,
+                                  std::span<const uint8_t> input, bool encrypt);
+// Compares in a time that doesn't tell where they differ.
+bool ConstantTimeEqual(std::span<const uint8_t> a, std::span<const uint8_t> b);
 
 // RFC 2409 group 1 key agreement with a 256-bit private exponent. Values on
 // the wire are little endian.
@@ -84,6 +90,8 @@ struct TrafficKeys {
 
 std::optional<ProtectionKeys> DeriveBroadcast(
     const Key& executable_key, const PlatformHmac& platform_hmac);
+// System Link keys mix in the title's broadcast keys, other types only use
+// |key|.
 RegistrationKeys DeriveRegistration(const Key& broadcast_auth, const KeyId& id,
                                     const Key& key);
 TrafficKeys DeriveTraffic(const Key& registration_auth, const DhValue& shared,
@@ -119,6 +127,13 @@ constexpr uint8_t SystemLinkKeyType(bool cross_platform) {
 constexpr bool SystemLinkKeyId(const KeyId& id, bool cross_platform) {
   return (id[0] & 0xE0) == SystemLinkKeyType(cross_platform);
 }
+// Keys of Live sessions, whose peers connect as online peers.
+inline constexpr uint8_t kOnlinePeerKeyType = 0x80;
+constexpr bool OnlineKeyId(const KeyId& id) {
+  return (id[0] & 0xE0) == kOnlinePeerKeyType;
+}
+// Keys of title servers, which register but never connect.
+inline constexpr uint8_t kTitleServerKeyType = 0xE0;
 
 // Frames name a machine by its MAC, cross-platform ones by IpMachine() of its
 // IP.

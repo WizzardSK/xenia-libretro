@@ -678,9 +678,18 @@ int32_t RenderTargetCache::GetWindowOffsetTiles(
 
 bool RenderTargetCache::IsScaleNativeForPitch(
     uint32_t pitch_tiles_at_32bpp, xenos::MsaaSamples msaa_samples) const {
+  if (!IsDrawResolutionScaled() || GetPath() != Path::kHostRenderTargets) {
+    return false;
+  }
+  uint32_t learned_index = pitch_tiles_at_32bpp * 3 + uint32_t(msaa_samples);
+  if (pitch_tiles_at_32bpp < 256 && msaa_samples <= xenos::MsaaSamples::k4X &&
+      (native_pitch_classes_learned_[learned_index >> 6] >>
+       (learned_index & 63)) &
+          1) {
+    return true;
+  }
   uint32_t threshold = cvars::draw_resolution_scale_threshold;
-  if (!threshold || !IsDrawResolutionScaled() ||
-      GetPath() != Path::kHostRenderTargets) {
+  if (!threshold) {
     return false;
   }
   // Pitch is the only guest surface dimension that's reliably known since host
@@ -692,6 +701,26 @@ bool RenderTargetCache::IsScaleNativeForPitch(
       RenderTargetKey::GetWidth(pitch_tiles_at_32bpp, msaa_samples);
   return pitch_pixels_tile_aligned != 0 &&
          pitch_pixels_tile_aligned <= threshold;
+}
+
+void RenderTargetCache::LearnNativePitchClass(uint32_t pitch_tiles_at_32bpp,
+                                              xenos::MsaaSamples msaa_samples) {
+  if (!IsDrawResolutionScaled() || GetPath() != Path::kHostRenderTargets ||
+      !pitch_tiles_at_32bpp || pitch_tiles_at_32bpp >= 256 ||
+      msaa_samples > xenos::MsaaSamples::k4X ||
+      IsScaleNativeForPitch(pitch_tiles_at_32bpp, msaa_samples)) {
+    return;
+  }
+  uint32_t learned_index = pitch_tiles_at_32bpp * 3 + uint32_t(msaa_samples);
+  native_pitch_classes_learned_[learned_index >> 6] |= UINT64_C(1)
+                                                       << (learned_index & 63);
+  // Render targets accumulated from earlier draws may be of the old class.
+  ResetAccumulatedRenderTargets();
+  XELOGI(
+      "Rendering surfaces {} pixels wide at {}x MSAA at native resolution from "
+      "now on, upscaling them breaks a texture made from their resolve",
+      RenderTargetKey::GetWidth(pitch_tiles_at_32bpp, msaa_samples),
+      uint32_t(1) << uint32_t(msaa_samples));
 }
 
 bool RenderTargetCache::IsDrawScaleNative() const {
@@ -727,6 +756,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   const RegisterFile& regs = register_file();
   bool interlock_barrier_only = GetPath() == Path::kPixelShaderInterlock;
   last_update_draw_target_ = RenderTargetKey();
+  last_update_depth_float24_converted_ = false;
 
   auto rb_surface_info = regs.Get<reg::RB_SURFACE_INFO>();
   xenos::MsaaSamples msaa_samples = rb_surface_info.msaa_samples;
@@ -1063,16 +1093,18 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       ((height_used << uint32_t(msaa_samples >= xenos::MsaaSamples::k2X)) +
        (xenos::kEdramTileHeightSamples - 1)) /
       xenos::kEdramTileHeightSamples * pitch_tiles_at_32bpp;
-  // Start the ranges at the scissor with the window offset in the bases,
-  // without clamping between the bases. The draw touches nothing between a
-  // base and the scissor top, and a range starting past the base distance
-  // would be cut to nothing. An x offset shifts the whole range by its tiles,
-  // the scissor's left tile is past the pitch in the next row and the last
-  // row runs that far past it.
+  // Start the ranges at the scissor without clamping between the bases when
+  // the window offset is in the bases or the scissor starts below the top, as
+  // with surfaces placed so that only the rows past their scissor top are in
+  // the EDRAM. The draw touches nothing between a base and the scissor top,
+  // and a range starting past the base distance would be cut to nothing. An x
+  // offset shifts the whole range by its tiles, the scissor's left tile is
+  // past the pitch in the next row and the last row runs that far past it.
   uint32_t start_used_tiles_at_32bpp = 0;
-  if (window_offset_tiles) {
-    draw_util::Scissor scissor;
-    draw_util::GetScissor(regs, scissor, true, true);
+  draw_util::Scissor scissor;
+  draw_util::GetScissor(regs, scissor, true, window_offset_tiles != 0);
+  bool ranges_from_scissor = window_offset_tiles || scissor.offset[1];
+  if (ranges_from_scissor) {
     uint32_t msaa_samples_x_log2 =
         uint32_t(msaa_samples >= xenos::MsaaSamples::k4X);
     start_used_tiles_at_32bpp =
@@ -1103,10 +1135,10 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
     uint32_t rt_is_64bpp = (rts_are_64bpp >> rt_bit_index) & 1;
     uint32_t range_start_tiles = 0;
     uint32_t range_end_tiles = 0;
-    if (window_offset_tiles) {
+    if (ranges_from_scissor) {
       range_start_tiles = start_used_tiles_at_32bpp << rt_is_64bpp;
       range_end_tiles = length_used_tiles_at_32bpp << rt_is_64bpp;
-      if (!interlock_barrier_only) {
+      if (window_offset_tiles && !interlock_barrier_only) {
         // Take the render target of the period the scissor top is in and end
         // the range with it, 64bpp color rows span two.
         rt_key.next_period = std::min(
@@ -1123,7 +1155,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       }
       rts[rt_bit_index] = render_target;
     }
-    if (window_offset_tiles) {
+    if (ranges_from_scissor) {
       // Wrap the start into the period and take at most one period from it.
       // ChangeOwnership wraps a range crossing the end of EDRAM, like the last
       // render target wrapping to the first base below.
@@ -1241,6 +1273,40 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
     return true;
   }
 
+  // Float24 depth of only the guest's precision, such as loaded from color,
+  // compares equal only to depth converted to float24 too. A draw overwriting
+  // the depth without comparing leaves the host precision instead.
+  for (uint32_t i = 0; i < edram_bases_sorted_count; ++i) {
+    if (edram_bases_sorted[i].second) {
+      continue;
+    }
+    const RenderTargetKey& depth_key = rt_keys[0];
+    if (depth_key.GetDepthFormat() == xenos::DepthRenderTargetFormat::kD24FS8 &&
+        !depth_key.scale_native && IsDepthFloat24ConversionSupported() &&
+        IsHostDepthEncodingDifferent(xenos::DepthRenderTargetFormat::kD24FS8)) {
+      bool depth_overwritten =
+          normalized_depth_control.z_enable &&
+          normalized_depth_control.z_write_enable &&
+          normalized_depth_control.zfunc == xenos::CompareFunction::kAlways;
+      last_update_depth_float24_converted_ =
+          !depth_overwritten &&
+          IsFloat24GuestPrecision(depth_key, rt_starts_tiles[i],
+                                  rt_lengths_tiles[i]);
+      if (last_update_depth_float24_converted_) {
+        // Load the guest's depth everywhere, not the host depth where it
+        // still matches, so all of it is float24.
+        for (Transfer& transfer : last_update_transfers_[0]) {
+          transfer.host_depth_source = nullptr;
+        }
+      } else {
+        // The transfers restore the host depth where it matches.
+        SetFloat24GuestPrecision(depth_key, rt_starts_tiles[i],
+                                 rt_lengths_tiles[i], false);
+      }
+    }
+    break;
+  }
+
   // If everything succeeded, update the used render targets.
   for (uint32_t i = 0; i < 1 + xenos::kMaxColorRenderTargets; ++i) {
     last_update_used_render_targets_[i] =
@@ -1346,12 +1412,10 @@ static bool IsAsyncShaderInlineHash(uint64_t hash) {
 }
 
 const char* RenderTargetCache::GetPipelineStandInWaitReason(
-    uint64_t frame, Shader& vertex_shader, const Shader* pixel_shader,
+    uint64_t frame, const Shader& vertex_shader, const Shader* pixel_shader,
     bool vertex_memexport_used, bool pixel_memexport_used,
     bool storage_warm_up_running) {
   bool draw_target_recurring = TrackLastUpdateDrawTarget(frame);
-  bool vertex_shader_drawn = vertex_shader.is_drawn();
-  vertex_shader.set_drawn();
   if (IsAsyncShaderInlineHash(vertex_shader.ucode_data_hash()) ||
       (pixel_shader &&
        IsAsyncShaderInlineHash(pixel_shader->ucode_data_hash()))) {
@@ -1367,11 +1431,11 @@ const char* RenderTargetCache::GetPipelineStandInWaitReason(
     return "pixel memexport";
   }
   // A recurring render target says nothing about memexport output.
-  if (vertex_memexport_used && !vertex_shader_drawn) {
-    return "new memexport VS";
+  if (vertex_memexport_used) {
+    return "vertex memexport";
   }
-  if (!draw_target_recurring && !vertex_shader_drawn) {
-    return "new VS, not drawn recently";
+  if (!draw_target_recurring) {
+    return "not drawn recently";
   }
   return nullptr;
 }
@@ -1845,6 +1909,10 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
     ChangeOwnership(
         depth_render_target_key, depth_clear_start_tiles_base_relative,
         depth_clear_length_tiles, &depth_transfers_out, &clear_rectangle);
+    // Cleared depth is exact at any precision.
+    SetFloat24GuestPrecision(depth_render_target_key,
+                             depth_clear_start_tiles_base_relative,
+                             depth_clear_length_tiles, false, &clear_rectangle);
   }
   color_render_target_out = color_render_target;
   color_transfers_out.clear();
@@ -2225,6 +2293,101 @@ bool RenderTargetCache::IsHostDepthCurrent(RenderTargetKey depth_target,
          is_current_in_extent(0, end_tiles & (xenos::kEdramTileCount - 1));
 }
 
+bool RenderTargetCache::IsFloat24GuestPrecision(
+    RenderTargetKey depth_target, uint32_t start_tiles_base_relative,
+    uint32_t length_tiles) const {
+  assert_true(length_tiles <= xenos::kEdramTileCount);
+  if (!length_tiles) {
+    return false;
+  }
+  auto is_guest_precision_in_extent = [&](uint32_t extent_start,
+                                          uint32_t extent_end) -> bool {
+    auto it = ownership_ranges_.lower_bound(extent_start);
+    if (it != ownership_ranges_.cbegin()) {
+      auto it_pre = std::prev(it);
+      if (it_pre->second.end_tiles > extent_start) {
+        it = it_pre;
+      }
+    }
+    for (; it != ownership_ranges_.cend() && it->first < extent_end; ++it) {
+      if (!it->second.float24_guest_precision) {
+        return false;
+      }
+    }
+    return true;
+  };
+  uint32_t start_tiles = (depth_target.base_tiles + start_tiles_base_relative) &
+                         (xenos::kEdramTileCount - 1);
+  uint32_t end_tiles = start_tiles + length_tiles;
+  if (!is_guest_precision_in_extent(
+          start_tiles, std::min(end_tiles, xenos::kEdramTileCount))) {
+    return false;
+  }
+  return end_tiles <= xenos::kEdramTileCount ||
+         is_guest_precision_in_extent(0,
+                                      end_tiles & (xenos::kEdramTileCount - 1));
+}
+
+void RenderTargetCache::SetFloat24GuestPrecision(
+    RenderTargetKey depth_target, uint32_t start_tiles_base_relative,
+    uint32_t length_tiles, bool value, const Transfer::Rectangle* cutout) {
+  assert_true(length_tiles <= xenos::kEdramTileCount);
+  auto set_in_extent = [&](uint32_t extent_start, uint32_t extent_end) {
+    auto it = ownership_ranges_.lower_bound(extent_start);
+    if (it != ownership_ranges_.begin()) {
+      auto it_pre = std::prev(it);
+      if (it_pre->second.end_tiles > extent_start) {
+        it = it_pre;
+      }
+    }
+    while (it != ownership_ranges_.end() && it->first < extent_end) {
+      if (it->second.float24_guest_precision == value ||
+          (cutout && Transfer::GetRangeRectangles(
+                         std::max(it->first, extent_start),
+                         std::min(it->second.end_tiles, extent_end),
+                         depth_target, nullptr, cutout))) {
+        ++it;
+        continue;
+      }
+      // Split off the parts outside the extent.
+      if (it->first < extent_start) {
+        auto it_head = it;
+        it = ownership_ranges_.emplace_hint(std::next(it_head), extent_start,
+                                            it_head->second);
+        it_head->second.end_tiles = extent_start;
+      }
+      if (it->second.end_tiles > extent_end) {
+        ownership_ranges_.emplace_hint(std::next(it), extent_end, it->second);
+        it->second.end_tiles = extent_end;
+      }
+      it->second.float24_guest_precision = value;
+      // Merge with the next and the previous ranges if they're the same now.
+      auto it_next = std::next(it);
+      if (it_next != ownership_ranges_.end() &&
+          it_next->second.AreOwnersSame(it->second)) {
+        it->second.end_tiles = it_next->second.end_tiles;
+        it_next = ownership_ranges_.erase(it_next);
+      }
+      if (it != ownership_ranges_.begin()) {
+        auto it_prev = std::prev(it);
+        if (it_prev->second.AreOwnersSame(it->second)) {
+          it_prev->second.end_tiles = it->second.end_tiles;
+          ownership_ranges_.erase(it);
+        }
+      }
+      it = it_next;
+    }
+  };
+  uint32_t start_tiles = (depth_target.base_tiles + start_tiles_base_relative) &
+                         (xenos::kEdramTileCount - 1);
+  uint32_t end_tiles = start_tiles + length_tiles;
+  set_in_extent(start_tiles, std::min(end_tiles, xenos::kEdramTileCount));
+  if (end_tiles > xenos::kEdramTileCount) {
+    set_in_extent(
+        0, std::min(end_tiles & (xenos::kEdramTileCount - 1), start_tiles));
+  }
+}
+
 void RenderTargetCache::ChangeOwnership(
     RenderTargetKey dest, uint32_t start_tiles_base_relative,
     uint32_t length_tiles, std::vector<Transfer>* transfers_append_out,
@@ -2313,6 +2476,18 @@ void RenderTargetCache::ChangeOwnership(
             if (transfer_host_depth_source == transfer_source) {
               // Same render target, don't provide a separate host depth source.
               transfer_host_depth_source = RenderTargetKey();
+            }
+            // Depth bits last written by something other than float24 depth,
+            // such as color, may be depth loaded from elsewhere, of only the
+            // guest's precision. Update keeps or drops this for the draw.
+            RenderTargetKey depth_bits_target = it->second.depth_bits_target;
+            if (host_depth_encoding_different && !resolve_clear_cutout &&
+                dest.GetDepthFormat() ==
+                    xenos::DepthRenderTargetFormat::kD24FS8 &&
+                !(depth_bits_target.is_depth &&
+                  depth_bits_target.GetDepthFormat() ==
+                      xenos::DepthRenderTargetFormat::kD24FS8)) {
+              it->second.float24_guest_precision = true;
             }
             if (!transfers_append_out->empty() &&
                 transfers_append_out->back().end_tiles == it->first &&

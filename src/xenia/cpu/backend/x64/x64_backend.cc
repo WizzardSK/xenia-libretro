@@ -13,13 +13,11 @@
 #include <cstddef>
 #include <utility>
 
-#include "third_party/capstone/include/capstone/capstone.h"
-#include "third_party/capstone/include/capstone/x86.h"
-
 #include "xenia/base/byte_order.h"
 #include "xenia/base/exception_handler.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/memory.h"
+#include "xenia/base/threading.h"
 #include "xenia/cpu/backend/vrsqrte_table.h"
 #include "xenia/cpu/backend/x64/x64_assembler.h"
 #include "xenia/cpu/backend/x64/x64_code_cache.h"
@@ -28,7 +26,6 @@
 #include "xenia/cpu/backend/x64/x64_sequences.h"
 #include "xenia/cpu/backend/x64/x64_stack_layout.h"
 #include "xenia/cpu/backend/x64/x64_tracers.h"
-#include "xenia/cpu/breakpoint.h"
 #include "xenia/cpu/mmio_handler.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/cpu/stack_walker.h"
@@ -114,12 +111,6 @@ static constexpr uint32_t guest_trampoline_template_offset_arg1 = 2,
                           guest_trampoline_template_offset_rcx = 0x16,
                           guest_trampoline_template_offset_rax = 0x20;
 X64Backend::X64Backend() : Backend(), code_cache_(nullptr) {
-  if (cs_open(CS_ARCH_X86, CS_MODE_64, &capstone_handle_) != CS_ERR_OK) {
-    assert_always("Failed to initialize capstone");
-  }
-  cs_option(capstone_handle_, CS_OPT_SYNTAX, CS_OPT_SYNTAX_INTEL);
-  cs_option(capstone_handle_, CS_OPT_DETAIL, CS_OPT_ON);
-  cs_option(capstone_handle_, CS_OPT_SKIPDATA, CS_OPT_OFF);
   // Probe for trampoline memory sub-4GB.  Succeeds on most Windows/Linux
   // configs; required by the fast indirection path (32-bit absolute slot
   // values).  If it fails, fall back to any VA and the code cache will
@@ -153,10 +144,6 @@ X64Backend::X64Backend() : Backend(), code_cache_(nullptr) {
 }
 
 X64Backend::~X64Backend() {
-  if (capstone_handle_) {
-    cs_close(&capstone_handle_);
-  }
-
   X64Emitter::FreeConstData(emitter_data_);
   ExceptionHandler::Uninstall(&ExceptionCallbackThunk, this);
   // gone if Memory was torn down first
@@ -376,240 +363,6 @@ std::unique_ptr<GuestFunction> X64Backend::CreateGuestFunction(
   return std::make_unique<X64Function>(module, address);
 }
 
-uint64_t ReadCapstoneReg(HostThreadContext* context, x86_reg reg) {
-  switch (reg) {
-    case X86_REG_RAX:
-      return context->rax;
-    case X86_REG_RCX:
-      return context->rcx;
-    case X86_REG_RDX:
-      return context->rdx;
-    case X86_REG_RBX:
-      return context->rbx;
-    case X86_REG_RSP:
-      return context->rsp;
-    case X86_REG_RBP:
-      return context->rbp;
-    case X86_REG_RSI:
-      return context->rsi;
-    case X86_REG_RDI:
-      return context->rdi;
-    case X86_REG_R8:
-      return context->r8;
-    case X86_REG_R9:
-      return context->r9;
-    case X86_REG_R10:
-      return context->r10;
-    case X86_REG_R11:
-      return context->r11;
-    case X86_REG_R12:
-      return context->r12;
-    case X86_REG_R13:
-      return context->r13;
-    case X86_REG_R14:
-      return context->r14;
-    case X86_REG_R15:
-      return context->r15;
-    default:
-      assert_unhandled_case(reg);
-      return 0;
-  }
-}
-
-#define X86_EFLAGS_CF 0x00000001  // Carry Flag
-#define X86_EFLAGS_PF 0x00000004  // Parity Flag
-#define X86_EFLAGS_ZF 0x00000040  // Zero Flag
-#define X86_EFLAGS_SF 0x00000080  // Sign Flag
-#define X86_EFLAGS_OF 0x00000800  // Overflow Flag
-bool TestCapstoneEflags(uint32_t eflags, uint32_t insn) {
-  // https://www.felixcloutier.com/x86/Jcc.html
-  switch (insn) {
-    case X86_INS_JAE:
-      // CF=0 && ZF=0
-      return ((eflags & X86_EFLAGS_CF) == 0) && ((eflags & X86_EFLAGS_ZF) == 0);
-    case X86_INS_JA:
-      // CF=0
-      return (eflags & X86_EFLAGS_CF) == 0;
-    case X86_INS_JBE:
-      // CF=1 || ZF=1
-      return ((eflags & X86_EFLAGS_CF) == X86_EFLAGS_CF) ||
-             ((eflags & X86_EFLAGS_ZF) == X86_EFLAGS_ZF);
-    case X86_INS_JB:
-      // CF=1
-      return (eflags & X86_EFLAGS_CF) == X86_EFLAGS_CF;
-    case X86_INS_JE:
-      // ZF=1
-      return (eflags & X86_EFLAGS_ZF) == X86_EFLAGS_ZF;
-    case X86_INS_JGE:
-      // SF=OF
-      return (eflags & X86_EFLAGS_SF) == (eflags & X86_EFLAGS_OF);
-    case X86_INS_JG:
-      // ZF=0 && SF=OF
-      return ((eflags & X86_EFLAGS_ZF) == 0) &&
-             ((eflags & X86_EFLAGS_SF) == (eflags & X86_EFLAGS_OF));
-    case X86_INS_JLE:
-      // ZF=1 || SF!=OF
-      return ((eflags & X86_EFLAGS_ZF) == X86_EFLAGS_ZF) ||
-             ((eflags & X86_EFLAGS_SF) != X86_EFLAGS_OF);
-    case X86_INS_JL:
-      // SF!=OF
-      return (eflags & X86_EFLAGS_SF) != (eflags & X86_EFLAGS_OF);
-    case X86_INS_JNE:
-      // ZF=0
-      return (eflags & X86_EFLAGS_ZF) == 0;
-    case X86_INS_JNO:
-      // OF=0
-      return (eflags & X86_EFLAGS_OF) == 0;
-    case X86_INS_JNP:
-      // PF=0
-      return (eflags & X86_EFLAGS_PF) == 0;
-    case X86_INS_JNS:
-      // SF=0
-      return (eflags & X86_EFLAGS_SF) == 0;
-    case X86_INS_JO:
-      // OF=1
-      return (eflags & X86_EFLAGS_OF) == X86_EFLAGS_OF;
-    case X86_INS_JP:
-      // PF=1
-      return (eflags & X86_EFLAGS_PF) == X86_EFLAGS_PF;
-    case X86_INS_JS:
-      // SF=1
-      return (eflags & X86_EFLAGS_SF) == X86_EFLAGS_SF;
-    default:
-      assert_unhandled_case(insn);
-      return false;
-  }
-}
-
-uint64_t X64Backend::CalculateNextHostInstruction(ThreadDebugInfo* thread_info,
-                                                  uint64_t current_pc) {
-  auto machine_code_ptr = reinterpret_cast<const uint8_t*>(current_pc);
-  size_t remaining_machine_code_size = 64;
-  uint64_t host_address = current_pc;
-  cs_insn insn = {0};
-  cs_detail all_detail = {0};
-  insn.detail = &all_detail;
-  cs_disasm_iter(capstone_handle_, &machine_code_ptr,
-                 &remaining_machine_code_size, &host_address, &insn);
-  auto& detail = all_detail.x86;
-  switch (insn.id) {
-    default:
-      // Not a branching instruction - just move over it.
-      return current_pc + insn.size;
-    case X86_INS_CALL: {
-      assert_true(detail.op_count == 1);
-      assert_true(detail.operands[0].type == X86_OP_REG);
-      uint64_t target_pc =
-          ReadCapstoneReg(&thread_info->host_context, detail.operands[0].reg);
-      return target_pc;
-    } break;
-    case X86_INS_RET: {
-      assert_zero(detail.op_count);
-      auto stack_ptr =
-          reinterpret_cast<uint64_t*>(thread_info->host_context.rsp);
-      uint64_t target_pc = stack_ptr[0];
-      return target_pc;
-    } break;
-    case X86_INS_JMP: {
-      assert_true(detail.op_count == 1);
-      if (detail.operands[0].type == X86_OP_IMM) {
-        uint64_t target_pc = static_cast<uint64_t>(detail.operands[0].imm);
-        return target_pc;
-      } else if (detail.operands[0].type == X86_OP_REG) {
-        uint64_t target_pc =
-            ReadCapstoneReg(&thread_info->host_context, detail.operands[0].reg);
-        return target_pc;
-      } else {
-        // TODO(benvanik): find some more uses of this.
-        assert_always("jmp branch emulation not yet implemented");
-        return current_pc + insn.size;
-      }
-    } break;
-    case X86_INS_JCXZ:
-    case X86_INS_JECXZ:
-    case X86_INS_JRCXZ:
-      assert_always("j*cxz branch emulation not yet implemented");
-      return current_pc + insn.size;
-    case X86_INS_JAE:
-    case X86_INS_JA:
-    case X86_INS_JBE:
-    case X86_INS_JB:
-    case X86_INS_JE:
-    case X86_INS_JGE:
-    case X86_INS_JG:
-    case X86_INS_JLE:
-    case X86_INS_JL:
-    case X86_INS_JNE:
-    case X86_INS_JNO:
-    case X86_INS_JNP:
-    case X86_INS_JNS:
-    case X86_INS_JO:
-    case X86_INS_JP:
-    case X86_INS_JS: {
-      assert_true(detail.op_count == 1);
-      assert_true(detail.operands[0].type == X86_OP_IMM);
-      uint64_t target_pc = static_cast<uint64_t>(detail.operands[0].imm);
-      bool test_passed =
-          TestCapstoneEflags(thread_info->host_context.eflags, insn.id);
-      if (test_passed) {
-        return target_pc;
-      } else {
-        return current_pc + insn.size;
-      }
-    } break;
-  }
-}
-
-static constexpr uint8_t kUd2[2] = {0x0F, 0x0B};
-
-void X64Backend::InstallBreakpoint(Breakpoint* breakpoint) {
-  breakpoint->ForEachHostAddress([this, breakpoint](uint64_t host_address) {
-    auto ptr = reinterpret_cast<void*>(host_address);
-    auto original_bytes = xe::load_and_swap<uint16_t>(ptr);
-    assert_true(original_bytes != 0x0F0B);
-    if (!code_cache()->PatchCode(ptr, kUd2, sizeof(kUd2))) {
-      assert_always();
-      return;
-    }
-    breakpoint->backend_data().emplace_back(host_address, original_bytes);
-  });
-}
-
-void X64Backend::InstallBreakpoint(Breakpoint* breakpoint, Function* fn) {
-  assert_true(breakpoint->address_type() == Breakpoint::AddressType::kGuest);
-  assert_true(fn->is_guest());
-  auto guest_function = reinterpret_cast<cpu::GuestFunction*>(fn);
-  auto host_address =
-      guest_function->MapGuestAddressToMachineCode(breakpoint->guest_address());
-  if (!host_address) {
-    assert_always();
-    return;
-  }
-
-  // Assume we haven't already installed a breakpoint in this spot.
-  auto ptr = reinterpret_cast<void*>(host_address);
-  auto original_bytes = xe::load_and_swap<uint16_t>(ptr);
-  assert_true(original_bytes != 0x0F0B);
-  if (!code_cache()->PatchCode(ptr, kUd2, sizeof(kUd2))) {
-    assert_always();
-    return;
-  }
-  breakpoint->backend_data().emplace_back(host_address, original_bytes);
-}
-
-void X64Backend::UninstallBreakpoint(Breakpoint* breakpoint) {
-  for (auto& pair : breakpoint->backend_data()) {
-    auto ptr = reinterpret_cast<uint8_t*>(pair.first);
-    auto instruction_bytes = xe::load_and_swap<uint16_t>(ptr);
-    assert_true(instruction_bytes == 0x0F0B);
-    // backend_data holds the byte-swapped load, so swap back to memory order.
-    const uint16_t original_bytes =
-        xe::byte_swap(static_cast<uint16_t>(pair.second));
-    code_cache()->PatchCode(ptr, &original_bytes, sizeof(original_bytes));
-  }
-  breakpoint->backend_data().clear();
-}
-
 bool X64Backend::ExceptionCallbackThunk(Exception* ex, void* data) {
   auto backend = reinterpret_cast<X64Backend*>(data);
   return backend->ExceptionCallback(ex);
@@ -638,10 +391,43 @@ void X64Backend::RecordMMIOExceptionForGuestInstruction(void* host_address) {
     }
   }
 }
+// A call to an address the indirection table doesn't cover, so to no code of
+// a module. The fast path reads the slot at the guest address itself, which
+// faults there. The call goes on to the resolve thunk instead, as a call to
+// code not yet translated does, which finds there's none and lets the guest's
+// handlers continue it elsewhere. JIT calls leave the target in edx.
+bool X64Backend::RedirectUncoveredCall(Exception* ex) {
+  if (code_cache_->encoded_indirection()) {
+    return false;
+  }
+  const uint64_t pc = ex->pc();
+  if (pc - code_cache_->execute_base_address() >= code_cache_->total_size()) {
+    return false;
+  }
+  const uint32_t target = uint32_t(ex->thread_context()->rdx);
+  if (ex->fault_address() != target ||
+      code_cache_->HasIndirectionSlot(target)) {
+    return false;
+  }
+  // mov eax, dword ptr [rdx], the lookup CallIndirect emits.
+  const auto* instruction = reinterpret_cast<const uint8_t*>(pc);
+  if (instruction[0] != 0x8B || instruction[1] != 0x02) {
+    return false;
+  }
+  ex->ModifyIntRegister(uint32_t(X64Register::kRax) -
+                        uint32_t(X64Register::kIntRegisterFirst)) =
+      reinterpret_cast<uint64_t>(resolve_function_thunk_);
+  ex->set_resume_pc(pc + 2);
+  return true;
+}
+
 bool X64Backend::ExceptionCallback(Exception* ex) {
   if (ex->code() == Exception::Code::kAccessViolation) {
     if (code_cache_->CommitIndirectionFault(ex->fault_address())) {
       // A slot in a chunk of the table nothing had committed yet.
+      return true;
+    }
+    if (RedirectUncoveredCall(ex)) {
       return true;
     }
     if (!ex->pc() && !code_cache_->encoded_indirection()) {
@@ -659,25 +445,7 @@ bool X64Backend::ExceptionCallback(Exception* ex) {
       }
     }
   }
-  if (ex->code() != Exception::Code::kIllegalInstruction) {
-    // We only care about illegal instructions. Other things will be handled by
-    // other handlers (probably). If nothing else picks it up we'll be called
-    // with OnUnhandledException to do real crash handling.
-    return false;
-  }
-
-  // processor_->memory()->LookupVirtualMappedRange()
-
-  // Verify an expected illegal instruction.
-  auto instruction_bytes =
-      xe::load_and_swap<uint16_t>(reinterpret_cast<void*>(ex->pc()));
-  if (instruction_bytes != 0x0F0B) {
-    // Not our ud2 - not us.
-    return false;
-  }
-
-  // Let the processor handle things.
-  return processor()->OnThreadBreakpointHit(ex);
+  return false;
 }
 
 X64HelperEmitter::X64HelperEmitter(X64Backend* backend,
@@ -1493,11 +1261,8 @@ void* X64HelperEmitter::EmitFrsqrteHelper() {
   code_offsets.tail = getSize();
   code_offsets.prolog = getSize();
 
-  Xbyak::Label L2, L7, L6, L9, L1, L12, L24, L3, L25, frsqrte_table2, LC1;
-  bt(GetBackendFlagsPtr(), kX64BackendNonIEEEMode);
+  Xbyak::Label L7, L6, L9, L1, L12, L3, L25, frsqrte_table2, LC1;
   vmovq(rax, xmm0);
-  jc(L24, CodeGenerator::T_NEAR);
-  L(L2);
   mov(rcx, rax);
   add(rcx, rcx);
   je(L3, CodeGenerator::T_NEAR);
@@ -1565,16 +1330,6 @@ void* X64HelperEmitter::EmitFrsqrteHelper() {
   vmovsd(xmm1, qword[rip + LC1]);
   vmovapd(xmm0, xmm1);
   ret();
-
-  L(L24);
-  mov(r8, rax);
-  sal(r8, 12);
-  je(L2);
-  mov(rdx, 0x7ff0000000000000);
-  test(rax, rdx);
-  jne(L2);
-  mov(rdx, 0x8000000000000000ULL);
-  and_(rax, rdx);
 
   L(L3);
   mov(rdx, 0x8000000000000000ULL);
@@ -2023,6 +1778,9 @@ void X64Backend::InvalidateDynamicCalls(uint32_t start, uint32_t end) {
   // A range with fewer instructions than the cache has slots only checks the
   // slots those hash to.
   const bool targeted = end - start < kX64DynamicCallCacheSize * 4;
+  // Code with an indirection slot is reached through the slot, not the
+  // per-thread cache below, so the slot goes back to the resolve thunk.
+  code_cache()->ResetIndirectionRange(start, end);
   auto invalidate = [start, end](X64DynamicCallCacheEntry& entry) {
     if (entry.guest_address >= start && entry.guest_address <= end) {
       // The lookup only rejects an entry whose host address is zero.
@@ -2090,19 +1848,16 @@ void X64Backend::SwapStackpointState(void* ctx, void* state) {
   bctx->unwind_stackpoint_depth = 0;
 }
 
-constexpr uint32_t mxcsr_table[8] = {
-    0x1F80, 0x7F80, 0x5F80, 0x3F80, 0x9F80, 0xFF80, 0xDF80, 0xBF80,
-};
+constexpr uint32_t mxcsr_table[4] = {0x1F80, 0x7F80, 0x5F80, 0x3F80};
 
 void X64Backend::SetGuestRoundingMode(void* ctx, unsigned int mode) {
   X64BackendContext* bctx = BackendContextForGuestContext(ctx);
 
-  uint32_t control = mode & 7;
+  uint32_t control = mode & 3;
   _mm_setcsr(mxcsr_table[control]);
   bctx->mxcsr_fpu = mxcsr_table[control];
   auto ppc_context = ((ppc::PPCContext*)ctx);
   ppc_context->fpscr.bits.rn = control;
-  ppc_context->fpscr.bits.ni = control >> 2;
 }
 
 bool X64Backend::PopulatePseudoStacktrace(GuestPseudoStackTrace* st) {

@@ -40,12 +40,13 @@ struct XECRYPT_SHA256_STATE {
   uint8_t buffer[64];         // 0x24
 };
 
-// TODO: Size of this struct hasn't been confirmed yet.
 struct XECRYPT_SHA512_STATE {
-  xe::be<uint64_t> count;     // 0x0
+  xe::be<uint32_t> count;     // 0x0
+  uint32_t pad;               // 0x4, left alone
   xe::be<uint64_t> state[8];  // 0x8
   uint8_t buffer[128];        // 0x48
 };
+static_assert_size(XECRYPT_SHA512_STATE, 0xC8);
 
 struct XECRYPT_HMACSHA_STATE {
   XECRYPT_SHA_STATE sha_state[2];
@@ -82,25 +83,33 @@ inline void XeCryptShaUpdate(XECRYPT_SHA_STATE* state, const uint8_t* input,
   StoreSha(context, *state);
 }
 
-// Pads like the console, in place with a 32-bit bit count and the count kept.
-// The last block it compressed stays in the context buffer, not the message
-// tail. Only shows up when a title finalizes the same context twice and the
-// padding needed a second block, where the tail no longer survives the first
-// call.
+// Pads in place with a 32-bit bit count. The last block it compressed stays in
+// the context buffer, not the message tail. Only shows up when a title
+// finalizes the same context twice and the padding needed a second block, where
+// the tail no longer survives the first call.
+template <uint32_t kBlockSize, typename Context, typename Update>
+inline void PadShaContext(Context& context, uint32_t count, Update update) {
+  constexpr uint32_t kLengthSize = kBlockSize / 8;
+  constexpr uint32_t kLengthStart = kBlockSize - kLengthSize;
+  const uint32_t used = count % kBlockSize;
+  const uint32_t length_offset =
+      (used < kLengthStart ? kLengthStart : kLengthStart + kBlockSize) - used;
+  uint8_t padding[kBlockSize + kLengthSize] = {0x80};
+  const xe::be<uint32_t> bit_count = count << 3;
+  std::memcpy(padding + length_offset + kLengthSize - sizeof(bit_count),
+              &bit_count, sizeof(bit_count));
+
+  update(&context, padding, length_offset);
+  // On its own the length completes the block in the buffer instead of being
+  // compressed straight from the padding.
+  update(&context, padding + length_offset, kLengthSize);
+}
+
 inline void XeCryptShaFinal(XECRYPT_SHA_STATE* state, uint8_t* out,
                             uint32_t out_size) {
   const uint32_t count = state->count;
-  const uint32_t used = count % 64;
-  const uint32_t length_offset = (used < 56 ? 56 : 120) - used;
-  uint8_t padding[72] = {0x80};
-  const xe::be<uint32_t> bit_count = count << 3;
-  std::memcpy(padding + length_offset + 4, &bit_count, sizeof(bit_count));
-
   auto context = LoadSha(*state);
-  mbedtls_sha1_update(&context, padding, length_offset);
-  // On its own the length completes the block in the buffer instead of being
-  // compressed straight from the padding.
-  mbedtls_sha1_update(&context, padding + length_offset, 8);
+  PadShaContext<64>(context, count, mbedtls_sha1_update);
   StoreSha(context, *state);
   state->count = count;
 
@@ -158,17 +167,18 @@ inline void XeCryptSha256Update(XECRYPT_SHA256_STATE* state,
   StoreSha256(context, *state);
 }
 
-// Leaves the count and state words alone and copies the digest into the
-// buffer.
 inline void XeCryptSha256Final(XECRYPT_SHA256_STATE* state, uint8_t* out,
                                uint32_t out_size) {
+  const uint32_t count = state->count;
   auto context = LoadSha256(*state);
-  uint8_t digest[32];
-  mbedtls_sha256_finish(&context, digest);
+  PadShaContext<64>(context, count, mbedtls_sha256_update);
+  StoreSha256(context, *state);
+  state->count = count;
+
   if (out_size) {
-    std::memcpy(out, digest, std::min<uint32_t>(out_size, sizeof(digest)));
+    std::memcpy(out, state->state,
+                std::min<uint32_t>(out_size, sizeof(state->state)));
   }
-  std::memcpy(state->buffer, digest, sizeof(digest));
 }
 
 inline void XeCryptSha256(const uint8_t* input_1, uint32_t input_1_size,
@@ -200,7 +210,7 @@ inline mbedtls_sha512_context LoadSha512(const XECRYPT_SHA512_STATE& state) {
 
 inline void StoreSha512(const mbedtls_sha512_context& context,
                         XECRYPT_SHA512_STATE& state) {
-  state.count = context.MBEDTLS_PRIVATE(total)[0];
+  state.count = static_cast<uint32_t>(context.MBEDTLS_PRIVATE(total)[0]);
   std::ranges::copy(context.MBEDTLS_PRIVATE(state), state.state);
   std::ranges::copy(context.MBEDTLS_PRIVATE(buffer), state.buffer);
 }
@@ -219,17 +229,18 @@ inline void XeCryptSha512Update(XECRYPT_SHA512_STATE* state,
   StoreSha512(context, *state);
 }
 
-// Leaves the count and state words alone and copies the digest into the
-// buffer.
 inline void XeCryptSha512Final(XECRYPT_SHA512_STATE* state, uint8_t* out,
                                uint32_t out_size) {
+  const uint32_t count = state->count;
   auto context = LoadSha512(*state);
-  uint8_t digest[64];
-  mbedtls_sha512_finish(&context, digest);
+  PadShaContext<128>(context, count, mbedtls_sha512_update);
+  StoreSha512(context, *state);
+  state->count = count;
+
   if (out_size) {
-    std::memcpy(out, digest, std::min<uint32_t>(out_size, sizeof(digest)));
+    std::memcpy(out, state->state,
+                std::min<uint32_t>(out_size, sizeof(state->state)));
   }
-  std::memcpy(state->buffer, digest, sizeof(digest));
 }
 
 inline void XeCryptHmacShaInit(XECRYPT_HMACSHA_STATE* state, const uint8_t* key,

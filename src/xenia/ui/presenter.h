@@ -345,6 +345,27 @@ class Presenter {
   // guest would never be painted again.
   bool IsGuestOutputDrivingPaints() const;
 
+  // Where the guest output was last painted, as fractions of the surface, or
+  // false before it has been painted.
+  bool GetGuestOutputPaintArea(float& x_out, float& y_out, float& width_out,
+                               float& height_out) const;
+
+  // The frame rate the overlay shows, set before painting starts.
+  void SetFrameRateSource(std::function<float()> source) {
+    frame_rate_source_ = std::move(source);
+  }
+  // Turns the frame rate overlay on or off in the global config.
+  static void ToggleFrameRateOverlay();
+  // Paints the frame rate overlay again if the guest output isn't being
+  // refreshed, so it doesn't keep the frame rate from before a stall.
+  void RefreshFrameRateOverlayFromUIThread();
+  // The shader status the overlay shows in the bottom left corner, nullptr for
+  // none. A literal, the painting thread reads it at any time. Paints right
+  // away, the guest may be stalled on what it reports.
+  void SetShaderStatusFromUIThread(const char* status);
+  // Turns the shader status overlay on or off in the global config.
+  static void ToggleShaderStatusOverlay();
+
  protected:
   enum class PaintResult {
     kPresented,
@@ -706,6 +727,13 @@ class Presenter {
   // For calling from the painting implementations if requested.
   void ExecuteUIDrawersFromUIThread(UIDrawContext& ui_draw_context);
 
+  // The overlay's rectangles in surface pixels for the painting thread, none
+  // while it's off. The first shadow_count_out are the shadow, filled before
+  // the text.
+  const std::vector<GuestOutputPaintFlow::ClearRectangle>& LayOutOverlay(
+      uint32_t surface_width, uint32_t surface_height,
+      size_t& shadow_count_out);
+
  private:
   enum class PaintMode {
     // Don't paint at all.
@@ -929,6 +957,11 @@ class Presenter {
   // UI thread: writable, guest output thread: read-only.
   GuestOutputPaintConfig guest_output_paint_config_;
 
+  // Recorded by GetGuestOutputPaintFlow, read from any thread.
+  mutable std::mutex guest_output_paint_area_mutex_;
+  mutable std::array<float, 4> guest_output_paint_area_ = {};
+  mutable bool guest_output_paint_area_valid_ = false;
+
   // Single-producer-multiple-consumers (lock-free SPSC + consumer lock) mailbox
   // for presenting of the most up-to-date guest output image without long
   // interlocking between guest output refreshing and painting.
@@ -985,6 +1018,10 @@ class Presenter {
   // paint, and whether it advanced since (the guest drove the current paint).
   uint64_t guest_output_refresh_count_prev_ui_paint_ = 0;
   bool guest_output_drove_current_ui_paint_ = false;
+
+  std::function<float()> frame_rate_source_;
+  std::atomic<const char*> shader_status_{nullptr};
+  std::vector<GuestOutputPaintFlow::ClearRectangle> overlay_rectangles_;
 
   // Ordered by the Z order, and then by the time of addition.
   // Note: All the iteration logic involving this Z ordering must be the same as

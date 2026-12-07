@@ -52,19 +52,43 @@ inline const std::map<XLanguage, std::string> language_mapping = {
     {XLanguage::kPortuguese, "pt-PT"}, {XLanguage::kPolish, "pl-PL"},
     {XLanguage::kRussian, "ru-RU"}};
 
-class XLastMatchmakingQuery {
- public:
-  XLastMatchmakingQuery();
-  XLastMatchmakingQuery(const pugi::xpath_node query_node);
+// A matchmaking query of an XLAST. Its sorts and returns are in their ordinal
+// order.
+struct MatchmakingQuery {
+  enum class Comparison {
+    kEqual,
+    kNotEqual,
+    kLess,
+    kLessOrEqual,
+    kGreater,
+    kGreaterOrEqual,
+  };
+  // Compares a session attribute with a search parameter or a value.
+  struct Filter {
+    uint32_t attribute = 0;
+    Comparison comparison = Comparison::kEqual;
+    // None compares with |value|.
+    std::optional<uint32_t> parameter;
+    int64_t value = 0;
+  };
+  enum class Order { kAscending, kDescending, kNear };
+  struct Sort {
+    uint32_t attribute = 0;
+    Order order = Order::kAscending;
+    // What a near sort measures the distance to.
+    uint32_t parameter = 0;
+  };
 
-  std::string GetName() const;
-  std::vector<uint32_t> GetReturns() const;
-  std::vector<uint32_t> GetParameters() const;
-  std::vector<uint32_t> GetFilters() const;
-
- private:
-  pugi::xpath_node node_;
+  uint32_t max_results = 0;
+  std::vector<Filter> filters;
+  std::vector<Sort> sorts;
+  std::vector<uint32_t> returns;
 };
+
+// Reads query |id| from the Matchmaking element of an XLAST, none when it has
+// no such query or one this can't follow.
+std::optional<MatchmakingQuery> ReadMatchmakingQuery(
+    const pugi::xml_node& matchmaking, uint32_t id);
 
 class XLast {
  public:
@@ -86,10 +110,12 @@ class XLast {
                                             const XLanguage language);
   const std::optional<uint32_t> GetContextStringId(
       const uint32_t context_id, const uint32_t context_value);
-  XLastMatchmakingQuery* GetMatchmakingQuery(uint32_t query_id) const;
-  static std::vector<uint32_t> GetAllValuesFromNode(
-      const pugi::xpath_node node, const std::string child_name,
-      const std::string attribute_name);
+  // What the XLAST's authors named context or property |id|. Empty when it
+  // declares no such thing.
+  std::string GetFriendlyName(uint32_t id) const;
+  // The strings of every value of context |context_id|.
+  std::vector<uint32_t> GetContextValueStringIds(uint32_t context_id) const;
+  std::optional<MatchmakingQuery> GetMatchmakingQuery(uint32_t query_id) const;
 
   void Dump(std::string file_name) const;
 
@@ -97,6 +123,10 @@ class XLast {
 
  private:
   std::string GetLocaleStringFromLanguage(XLanguage language) const;
+  // Where the values of context |context_id| are, game modes for
+  // X_CONTEXT_GAME_MODE.
+  std::string ContextValuesPath(uint32_t context_id) const;
+  pugi::xml_node FindContextValue(uint32_t context_id, uint32_t value) const;
 
   std::vector<uint8_t> xlast_decompressed_xml_;
   std::unique_ptr<pugi::xml_document> parsed_xlast_ = nullptr;

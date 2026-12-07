@@ -19,6 +19,7 @@
 #include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
+#include "xenia/kernel/xam/live_friends.h"
 #include "xenia/kernel/xam/user_profile.h"
 #include "xenia/kernel/xam/user_settings.h"
 #include "xenia/kernel/xam/xam_private.h"
@@ -768,8 +769,13 @@ dword_result_t XamUserAreUsersFriends_entry(
       if (user_profile->signin_state() != 2) {
         result = X_ERROR_NOT_LOGGED_ON;
       } else {
-        // No friends!
-        result = X_ERROR_SUCCESS;
+        // Everyone seen on the LAN is a friend.
+        const auto* friends = kernel_state()->emulator()->live_friends();
+        const xe::be<uint64_t>* xuids = xuids_ptr;
+        are_friends = xuids && xuids_count > 0;
+        for (uint32_t i = 0; are_friends && i < xuids_count; ++i) {
+          are_friends = friends->Contains(xuids[i]);
+        }
       }
     } else {
       result = X_ERROR_NO_SUCH_USER;
@@ -940,23 +946,24 @@ dword_result_t XamReadTile_entry(dword_t tile_type, dword_t title_id,
                                  lpdword_t output_ptr,
                                  lpdword_t buffer_size_ptr,
                                  pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  // The console reads through it unchecked.
+  if (!buffer_size_ptr) {
+    return X_ERROR_FUNCTION_FAILED;
+  }
+
   auto user = kernel_state()->xam_state()->GetUserProfile(user_index);
   if (!user) {
     user = kernel_state()->xam_state()->GetUserProfile(item_id);
-    if (!user) {
-      return X_ERROR_INVALID_PARAMETER;
-    }
-  }
-
-  if (!buffer_size_ptr) {
-    return X_ERROR_INVALID_PARAMETER;
   }
 
   auto run = [=](uint32_t& extended_error, uint32_t& length) {
-    std::span<const uint8_t> tile =
-        kernel_state()->xam_state()->user_tracker()->GetIcon(
-            user->xuid(), title_id, static_cast<XTileType>(tile_type.value()),
-            item_id);
+    // Without a user the console only searches caches that aren't kept here.
+    std::span<const uint8_t> tile;
+    if (user) {
+      tile = kernel_state()->xam_state()->user_tracker()->GetIcon(
+          user->xuid(), title_id, static_cast<XTileType>(tile_type.value()),
+          item_id);
+    }
 
     auto result = X_ERROR_SUCCESS;
 
@@ -964,17 +971,20 @@ dword_result_t XamReadTile_entry(dword_t tile_type, dword_t title_id,
       result = X_ERROR_FILE_NOT_FOUND;
     }
 
+    // The buffer's size in, the tile's out.
+    const uint32_t buffer_size = *buffer_size_ptr;
     *buffer_size_ptr = static_cast<uint32_t>(tile.size());
 
-    if (output_ptr) {
+    if (output_ptr && buffer_size >= tile.size()) {
       memcpy(output_ptr, tile.data(), tile.size());
-    } else {
+    } else if (result == X_ERROR_SUCCESS) {
       result = X_ERROR_INSUFFICIENT_BUFFER;
     }
 
+    // Every failure is ERROR_FUNCTION_FAILED, the extended error says why.
     extended_error = X_HRESULT_FROM_WIN32(result);
     length = 0;
-    return result;
+    return result ? X_ERROR_FUNCTION_FAILED : X_ERROR_SUCCESS;
   };
 
   if (!overlapped_ptr) {

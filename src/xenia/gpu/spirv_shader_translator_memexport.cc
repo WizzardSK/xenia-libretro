@@ -198,7 +198,7 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
 
   // Perform format packing.
 
-  auto flush_nan = [&](const EMIdArray& eM) -> EMIdArray {
+  auto saturate_nan = [&](const EMIdArray& eM) -> EMIdArray {
     EMIdArray eM_flushed;
     for_each_eM([&](uint32_t eM_index) {
       spv::Id element_unflushed = eM[eM_index];
@@ -209,7 +209,25 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
           builder_->createUnaryOp(spv::OpIsNan,
                                   type_bool_vectors_[component_count - 1],
                                   element_unflushed),
-          const_float_vectors_0_[component_count - 1], element_unflushed);
+          builder_->createUnaryOp(
+              spv::OpBitcast, type_float_vectors_[component_count - 1],
+              builder_->createBinOp(
+                  spv::OpBitwiseOr, type_uint_vectors_[component_count - 1],
+                  builder_->createBinOp(
+                      spv::OpBitwiseAnd,
+                      type_uint_vectors_[component_count - 1],
+                      builder_->createUnaryOp(
+                          spv::OpBitcast,
+                          type_uint_vectors_[component_count - 1],
+                          element_unflushed),
+                      builder_->smearScalar(
+                          spv::NoPrecision,
+                          builder_->makeUintConstant(0x80000000),
+                          type_uint_vectors_[component_count - 1])),
+                  builder_->smearScalar(
+                      spv::NoPrecision, builder_->makeUintConstant(0x7F800000),
+                      type_uint_vectors_[component_count - 1]))),
+          element_unflushed);
     });
     return eM_flushed;
   };
@@ -235,6 +253,121 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
   std::array<spv::Id, 4> const_float_vectors_0_5 =
       make_float_constant_vectors(0.5f);
 
+  // Normalized export first truncates to 23 fractional bits, then rounds
+  // the exact scaled fixed-point value with ties towards positive infinity.
+  // Split q * (2^m - 1) into quotient and remainder to avoid 64-bit arithmetic.
+  auto normalize_fixed = [&](spv::Id value,
+                             const std::array<uint32_t, 4>& widths,
+                             unsigned int count, bool signed_value) {
+    spv::Id float_type = type_float_vectors_[count - 1];
+    spv::Id int_type = type_int_vectors_[count - 1];
+    spv::Id clamped = builder_->createTriBuiltinCall(
+        float_type, ext_inst_glsl_std_450_, GLSLstd450FClamp, value,
+        signed_value ? const_float_vectors_minus_1[count - 1]
+                     : const_float_vectors_0_[count - 1],
+        const_float_vectors_1_[count - 1]);
+    spv::Id q = builder_->createUnaryOp(
+        spv::OpConvertFToS, int_type,
+        builder_->createNoContractionBinOp(
+            spv::OpFMul, float_type, clamped,
+            builder_->smearScalar(spv::NoPrecision,
+                                  builder_->makeFloatConstant(0x1p23f),
+                                  float_type)));
+    auto int_components = [&](auto component) {
+      id_vector_temp_.clear();
+      for (unsigned int i = 0; i < count; ++i) {
+        id_vector_temp_.push_back(builder_->makeIntConstant(component(i)));
+      }
+      return count > 1
+                 ? builder_->makeCompositeConstant(int_type, id_vector_temp_)
+                 : id_vector_temp_.front();
+    };
+    spv::Id magnitude_bits = int_components([&](unsigned int i) {
+      return int(widths[i] - uint32_t(signed_value));
+    });
+    spv::Id quotient_shift = int_components([&](unsigned int i) {
+      return int(23 - widths[i] + uint32_t(signed_value));
+    });
+    spv::Id remainder_mask = int_components([&](unsigned int i) {
+      return int((uint32_t(1) << (23 - widths[i] + uint32_t(signed_value))) -
+                 1);
+    });
+    spv::Id quotient = builder_->createBinOp(spv::OpShiftRightArithmetic,
+                                             int_type, q, quotient_shift);
+    spv::Id remainder =
+        builder_->createBinOp(spv::OpBitwiseAnd, int_type, q, remainder_mask);
+    spv::Id correction = builder_->createBinOp(
+        spv::OpISub, int_type,
+        builder_->createBinOp(spv::OpShiftLeftLogical, int_type, remainder,
+                              magnitude_bits),
+        q);
+    correction = builder_->createBinOp(
+        spv::OpIAdd, int_type, correction,
+        builder_->smearScalar(spv::NoPrecision,
+                              builder_->makeIntConstant(1 << 22), int_type));
+    correction = builder_->createBinOp(
+        spv::OpShiftRightArithmetic, int_type, correction,
+        builder_->smearScalar(spv::NoPrecision, builder_->makeIntConstant(23),
+                              int_type));
+    return builder_->createUnaryOp(
+        spv::OpConvertSToF, float_type,
+        builder_->createBinOp(spv::OpIAdd, int_type, quotient, correction));
+  };
+
+  // Integer conversion has an asymmetric negative half-step threshold.
+  // Separating integral and fractional parts also avoids rounding a value just
+  // below +0.5 up to 1.0 while adding the rounding bias in float32.
+  auto round_integer = [&](spv::Id value, const std::array<uint32_t, 4>& widths,
+                           unsigned int count, bool signed_value) {
+    spv::Id type = type_float_vectors_[count - 1];
+    spv::Id negative = spv::NoResult;
+    spv::Id bias = const_float_vectors_0_5[count - 1];
+    spv::Id threshold = bias;
+    spv::Id direction = const_float_vectors_1_[count - 1];
+    if (signed_value) {
+      negative = builder_->createBinOp(spv::OpFOrdLessThan,
+                                       type_bool_vectors_[count - 1], value,
+                                       const_float_vectors_0_[count - 1]);
+      bias =
+          builder_->createTriOp(spv::OpSelect, type, negative,
+                                const_float_vectors_minus_0_5[count - 1], bias);
+      direction = builder_->createTriOp(spv::OpSelect, type, negative,
+                                        const_float_vectors_minus_1[count - 1],
+                                        direction);
+      id_vector_temp_.clear();
+      for (unsigned int i = 0; i < count; ++i) {
+        id_vector_temp_.push_back(builder_->makeFloatConstant(
+            0.5f + float(uint32_t(1) << widths[i]) * 0x1p-24f));
+      }
+      spv::Id negative_threshold =
+          count > 1 ? builder_->makeCompositeConstant(type, id_vector_temp_)
+                    : id_vector_temp_.front();
+      threshold = builder_->createTriOp(spv::OpSelect, type, negative,
+                                        negative_threshold, threshold);
+    }
+    spv::Id integral = builder_->createUnaryBuiltinCall(
+        type, ext_inst_glsl_std_450_, GLSLstd450Trunc, value);
+    spv::Id fraction = builder_->createUnaryBuiltinCall(
+        type, ext_inst_glsl_std_450_, GLSLstd450FAbs,
+        builder_->createNoContractionBinOp(spv::OpFSub, type, value, integral));
+    spv::Id increment = builder_->createTriOp(
+        spv::OpSelect, type,
+        builder_->createBinOp(spv::OpFOrdGreaterThanEqual,
+                              type_bool_vectors_[count - 1], fraction,
+                              threshold),
+        direction, const_float_vectors_0_[count - 1]);
+    spv::Id integer_rounded = builder_->createNoContractionBinOp(
+        spv::OpFAdd, type, integral, increment);
+    spv::Id normalized_rounded =
+        builder_->createNoContractionBinOp(spv::OpFAdd, type, value, bias);
+    return builder_->createTriOp(
+        spv::OpSelect, type,
+        count > 1 ? builder_->smearScalar(spv::NoPrecision, is_norm,
+                                          type_bool_vectors_[count - 1])
+                  : is_norm,
+        normalized_rounded, integer_rounded);
+  };
+
   // The widths must be without holes (R, RG, RGB, RGBA), and expecting the
   // widths to add up to the size of the stored texel (8, 16 or 32 bits), as the
   // unused upper bits will contain junk from the sign extension of X if the
@@ -255,6 +388,25 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       }
     }
     assert_not_zero(component_count);
+
+    // Memory export saturates integer channels to the destination range before
+    // packing. Masking an out-of-range converted value would wrap instead.
+    auto component_limit = [&](bool is_signed, bool minimum) {
+      id_vector_temp_.clear();
+      for (unsigned int i = 0; i < component_count; ++i) {
+        uint32_t magnitude = uint32_t(1) << (widths[i] - uint32_t(is_signed));
+        float limit = minimum ? (is_signed ? -float(magnitude) : 0.0f)
+                              : float(magnitude - 1);
+        id_vector_temp_.push_back(builder_->makeFloatConstant(limit));
+      }
+      return component_count > 1 ? builder_->makeCompositeConstant(
+                                       type_float_vectors_[component_count - 1],
+                                       id_vector_temp_)
+                                 : id_vector_temp_.front();
+    };
+    spv::Id signed_min = component_limit(true, true);
+    spv::Id signed_max = component_limit(true, false);
+    spv::Id unsigned_max = component_limit(false, false);
 
     // Extract the needed components.
     EMIdArray eM_unflushed = eM_swapped;
@@ -278,8 +430,8 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       }
     }
 
-    // Flush NaNs.
-    EMIdArray eM_flushed = flush_nan(eM_unflushed);
+    // Saturate NaNs according to their sign, like infinities.
+    EMIdArray eM_flushed = saturate_nan(eM_unflushed);
 
     // Convert to integers.
     SpirvBuilder::IfBuilder if_signed(
@@ -291,28 +443,10 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
           is_norm, spv::SelectionControlDontFlattenMask, *builder_);
       EMIdArray eM_norm;
       {
-        // Signed normalized.
-        id_vector_temp_.clear();
-        for (unsigned int component_index = 0;
-             component_index < component_count; ++component_index) {
-          id_vector_temp_.push_back(builder_->makeFloatConstant(
-              float((uint32_t(1) << (widths[component_index] - 1)) - 1)));
-        }
-        spv::Id const_max_value =
-            component_count > 1
-                ? builder_->makeCompositeConstant(
-                      type_float_vectors_[component_count - 1], id_vector_temp_)
-                : id_vector_temp_.front();
+        // Quantize and scale with the fixed-point conversion.
         for_each_eM([&](uint32_t eM_index) {
-          eM_norm[eM_index] = builder_->createNoContractionBinOp(
-              spv::OpFMul, type_float_vectors_[component_count - 1],
-              builder_->createTriBuiltinCall(
-                  type_float_vectors_[component_count - 1],
-                  ext_inst_glsl_std_450_, GLSLstd450FClamp,
-                  eM_flushed[eM_index],
-                  const_float_vectors_minus_1[component_count - 1],
-                  const_float_vectors_1_[component_count - 1]),
-              const_max_value);
+          eM_norm[eM_index] = normalize_fixed(eM_flushed[eM_index], widths,
+                                              component_count, true);
         });
       }
       if_norm.makeEndIf();
@@ -324,22 +458,15 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       // Convert to signed integer, adding plus/minus 0.5 before truncating
       // according to the Direct3D format conversion rules.
       for_each_eM([&](uint32_t eM_index) {
+        eM_signed[eM_index] = builder_->createTriBuiltinCall(
+            type_float_vectors_[component_count - 1], ext_inst_glsl_std_450_,
+            GLSLstd450FClamp, eM_signed[eM_index], signed_min, signed_max);
         eM_signed[eM_index] = builder_->createUnaryOp(
             spv::OpBitcast, type_uint_vectors_[component_count - 1],
-            builder_->createUnaryOp(
-                spv::OpConvertFToS, type_int_vectors_[component_count - 1],
-                builder_->createNoContractionBinOp(
-                    spv::OpFAdd, type_float_vectors_[component_count - 1],
-                    eM_signed[eM_index],
-                    builder_->createTriOp(
-                        spv::OpSelect, type_float_vectors_[component_count - 1],
-                        builder_->createBinOp(
-                            spv::OpFOrdLessThan,
-                            type_bool_vectors_[component_count - 1],
-                            eM_signed[eM_index],
-                            const_float_vectors_0_[component_count - 1]),
-                        const_float_vectors_minus_0_5[component_count - 1],
-                        const_float_vectors_0_5[component_count - 1]))));
+            builder_->createUnaryOp(spv::OpConvertFToS,
+                                    type_int_vectors_[component_count - 1],
+                                    round_integer(eM_signed[eM_index], widths,
+                                                  component_count, true)));
       });
     }
     if_signed.makeBeginElse();
@@ -349,28 +476,10 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
           is_norm, spv::SelectionControlDontFlattenMask, *builder_);
       EMIdArray eM_norm;
       {
-        // Unsigned normalized.
-        id_vector_temp_.clear();
-        for (unsigned int component_index = 0;
-             component_index < component_count; ++component_index) {
-          id_vector_temp_.push_back(builder_->makeFloatConstant(
-              float((uint32_t(1) << widths[component_index]) - 1)));
-        }
-        spv::Id const_max_value =
-            component_count > 1
-                ? builder_->makeCompositeConstant(
-                      type_float_vectors_[component_count - 1], id_vector_temp_)
-                : id_vector_temp_.front();
+        // Quantize and scale with the fixed-point conversion.
         for_each_eM([&](uint32_t eM_index) {
-          eM_norm[eM_index] = builder_->createNoContractionBinOp(
-              spv::OpFMul, type_float_vectors_[component_count - 1],
-              builder_->createTriBuiltinCall(
-                  type_float_vectors_[component_count - 1],
-                  ext_inst_glsl_std_450_, GLSLstd450FClamp,
-                  eM_flushed[eM_index],
-                  const_float_vectors_0_[component_count - 1],
-                  const_float_vectors_1_[component_count - 1]),
-              const_max_value);
+          eM_norm[eM_index] = normalize_fixed(eM_flushed[eM_index], widths,
+                                              component_count, false);
         });
       }
       if_norm.makeEndIf();
@@ -382,12 +491,14 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       // Convert to unsigned integer, adding 0.5 before truncating according to
       // the Direct3D format conversion rules.
       for_each_eM([&](uint32_t eM_index) {
+        eM_unsigned[eM_index] = builder_->createTriBuiltinCall(
+            type_float_vectors_[component_count - 1], ext_inst_glsl_std_450_,
+            GLSLstd450FClamp, eM_unsigned[eM_index],
+            const_float_vectors_0_[component_count - 1], unsigned_max);
         eM_unsigned[eM_index] = builder_->createUnaryOp(
             spv::OpConvertFToU, type_uint_vectors_[component_count - 1],
-            builder_->createNoContractionBinOp(
-                spv::OpFAdd, type_float_vectors_[component_count - 1],
-                eM_unsigned[eM_index],
-                const_float_vectors_0_5[component_count - 1]));
+            round_integer(eM_unsigned[eM_index], widths, component_count,
+                          false));
       });
     }
     if_signed.makeEndIf();
@@ -524,8 +635,11 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
   format_switch.makeBeginCase(
       static_cast<unsigned int>(xenos::ColorFormat::k_16_16_16_16));
   {
-    // Flush NaNs.
-    EMIdArray fixed16_flushed = flush_nan(eM_swapped);
+    // Saturate NaNs according to their sign, like infinities.
+    EMIdArray fixed16_flushed = saturate_nan(eM_swapped);
+    spv::Id fixed16_signed_min = make_float_constant_vectors(-32768.0f)[3];
+    spv::Id fixed16_signed_max = make_float_constant_vectors(32767.0f)[3];
+    spv::Id fixed16_unsigned_max = make_float_constant_vectors(65535.0f)[3];
 
     // Convert to integers.
     SpirvBuilder::IfBuilder if_signed(
@@ -537,20 +651,11 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
           is_norm, spv::SelectionControlDontFlattenMask, *builder_);
       EMIdArray fixed16_norm;
       {
-        // Signed normalized.
-        id_vector_temp_.clear();
-        id_vector_temp_.resize(4, builder_->makeFloatConstant(
-                                      float((uint32_t(1) << (16 - 1)) - 1)));
-        spv::Id const_snorm16_max_value =
-            builder_->makeCompositeConstant(type_float4_, id_vector_temp_);
+        // Quantize and scale with the fixed-point conversion.
         for_each_eM([&](uint32_t eM_index) {
-          fixed16_norm[eM_index] = builder_->createNoContractionBinOp(
-              spv::OpFMul, type_float4_,
-              builder_->createTriBuiltinCall(
-                  type_float4_, ext_inst_glsl_std_450_, GLSLstd450FClamp,
-                  fixed16_flushed[eM_index], const_float_vectors_minus_1[3],
-                  const_float4_1_),
-              const_snorm16_max_value);
+          fixed16_norm[eM_index] =
+              normalize_fixed(fixed16_flushed[eM_index],
+                              std::array<uint32_t, 4>{16, 16, 16, 16}, 4, true);
         });
       }
       if_norm.makeEndIf();
@@ -562,19 +667,16 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       // Convert to signed integer, adding plus/minus 0.5 before truncating
       // according to the Direct3D format conversion rules.
       for_each_eM([&](uint32_t eM_index) {
+        fixed16_signed[eM_index] = builder_->createTriBuiltinCall(
+            type_float4_, ext_inst_glsl_std_450_, GLSLstd450FClamp,
+            fixed16_signed[eM_index], fixed16_signed_min, fixed16_signed_max);
         fixed16_signed[eM_index] = builder_->createUnaryOp(
             spv::OpBitcast, type_uint4_,
             builder_->createUnaryOp(
                 spv::OpConvertFToS, type_int4_,
-                builder_->createNoContractionBinOp(
-                    spv::OpFAdd, type_float4_, fixed16_signed[eM_index],
-                    builder_->createTriOp(
-                        spv::OpSelect, type_float4_,
-                        builder_->createBinOp(spv::OpFOrdLessThan, type_bool4_,
-                                              fixed16_signed[eM_index],
-                                              const_float4_0_),
-                        const_float_vectors_minus_0_5[3],
-                        const_float_vectors_0_5[3]))));
+                round_integer(fixed16_signed[eM_index],
+                              std::array<uint32_t, 4>{16, 16, 16, 16}, 4,
+                              true)));
       });
     }
     if_signed.makeBeginElse();
@@ -585,19 +687,11 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
           is_norm, spv::SelectionControlDontFlattenMask, *builder_);
       EMIdArray fixed16_norm;
       {
-        // Unsigned normalized.
-        id_vector_temp_.clear();
-        id_vector_temp_.resize(
-            4, builder_->makeFloatConstant(float((uint32_t(1) << 16) - 1)));
-        spv::Id const_unorm16_max_value =
-            builder_->makeCompositeConstant(type_float4_, id_vector_temp_);
+        // Quantize and scale with the fixed-point conversion.
         for_each_eM([&](uint32_t eM_index) {
-          fixed16_norm[eM_index] = builder_->createNoContractionBinOp(
-              spv::OpFMul, type_float4_,
-              builder_->createTriBuiltinCall(
-                  type_float4_, ext_inst_glsl_std_450_, GLSLstd450FClamp,
-                  fixed16_flushed[eM_index], const_float4_0_, const_float4_1_),
-              const_unorm16_max_value);
+          fixed16_norm[eM_index] = normalize_fixed(
+              fixed16_flushed[eM_index],
+              std::array<uint32_t, 4>{16, 16, 16, 16}, 4, false);
         });
       }
       if_norm.makeEndIf();
@@ -609,11 +703,13 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       // Convert to unsigned integer, adding 0.5 before truncating according to
       // the Direct3D format conversion rules.
       for_each_eM([&](uint32_t eM_index) {
+        fixed16_unsigned[eM_index] = builder_->createTriBuiltinCall(
+            type_float4_, ext_inst_glsl_std_450_, GLSLstd450FClamp,
+            fixed16_unsigned[eM_index], const_float4_0_, fixed16_unsigned_max);
         fixed16_unsigned[eM_index] = builder_->createUnaryOp(
             spv::OpConvertFToU, type_uint4_,
-            builder_->createNoContractionBinOp(spv::OpFAdd, type_float4_,
-                                               fixed16_unsigned[eM_index],
-                                               const_float_vectors_0_5[3]));
+            round_integer(fixed16_unsigned[eM_index],
+                          std::array<uint32_t, 4>{16, 16, 16, 16}, 4, false));
       });
     }
     if_signed.makeEndIf();
@@ -730,8 +826,18 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
   {
     EMIdArray format_packed_32_float;
     for_each_eM([&](uint32_t eM_index) {
+      // For single-channel float export, swap_rb selects alpha rather than
+      // applying the four-channel red/blue permutation.
+      spv::Id value =
+          builder_->createTriOp(spv::OpSelect, type_float_, swap_red_blue,
+                                builder_->createCompositeExtract(
+                                    eM_original[eM_index], type_float_, 3),
+                                builder_->createCompositeExtract(
+                                    eM_original[eM_index], type_float_, 0));
       format_packed_32_float[eM_index] = builder_->createUnaryOp(
-          spv::OpBitcast, type_uint4_, eM_swapped[eM_index]);
+          spv::OpBitcast, type_uint4_,
+          builder_->createCompositeInsert(value, eM_original[eM_index],
+                                          type_float4_, 0));
     });
     add_format_case(format_packed_32_float, 2);
   }
@@ -742,8 +848,18 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
   {
     EMIdArray format_packed_32_32_float;
     for_each_eM([&](uint32_t eM_index) {
+      // Two-channel float export keeps red and selects alpha for its second
+      // channel when swap_rb is set.
+      spv::Id value =
+          builder_->createTriOp(spv::OpSelect, type_float_, swap_red_blue,
+                                builder_->createCompositeExtract(
+                                    eM_original[eM_index], type_float_, 3),
+                                builder_->createCompositeExtract(
+                                    eM_original[eM_index], type_float_, 1));
       format_packed_32_32_float[eM_index] = builder_->createUnaryOp(
-          spv::OpBitcast, type_uint4_, eM_swapped[eM_index]);
+          spv::OpBitcast, type_uint4_,
+          builder_->createCompositeInsert(value, eM_original[eM_index],
+                                          type_float4_, 1));
     });
     add_format_case(format_packed_32_32_float, 3);
   }

@@ -16,15 +16,20 @@
 #include <utility>
 #include <vector>
 
+#include "xenia/kernel/xam/live_sessions.h"
 #include "xenia/kernel/xobject.h"
 #include "xenia/net/xnet_secure.h"
 
 namespace xe {
 namespace net {
-class SystemLink;
+class LiveDirectory;
+class XNet;
 }  // namespace net
 
 namespace kernel {
+namespace xam {
+struct PresenceSession;
+}  // namespace xam
 
 enum SessionFlags {
   HOST = 0x01,
@@ -66,6 +71,7 @@ class XSession : public XObject {
   static const Type kObjectType = Type::Session;
 
   explicit XSession(KernelState* kernel_state);
+  ~XSession() override;
 
   X_STATUS Initialize();
 
@@ -75,7 +81,9 @@ class XSession : public XObject {
 
   // A host gets a new key and its own XNADDR in the session info. A peer
   // network session keeps the key registered until DeleteSession, even after
-  // its handle closes.
+  // its handle closes. Instances on the LAN find the presence and
+  // matchmaking sessions a Live user hosts until DeleteSession or the handle
+  // closes.
   X_RESULT Create(uint32_t flags, uint32_t user_index,
                   uint32_t max_public_slots, uint32_t max_private_slots,
                   uint32_t session_info_ptr, uint32_t nonce_ptr);
@@ -84,8 +92,25 @@ class XSession : public XObject {
   void Join(uint32_t count, uint32_t xuids_ptr, uint32_t user_indices_ptr,
             uint32_t private_slots_ptr);
   void Leave(uint32_t count, uint32_t xuids_ptr, uint32_t user_indices_ptr);
+  // XSessionGetInvitationData: the info of the presence session local user
+  // |user_index| is in, which friends may have to be told they can't join.
+  static X_RESULT GetInvitationData(KernelState* kernel_state,
+                                    uint32_t user_index, uint32_t info_ptr);
+  // XSessionArbitrationRegister, which moves the session to registration
+  // before it starts. Instances can't arbitrate a session between them, so
+  // one with XSESSION_CREATE_USES_ARBITRATION fails.
+  X_RESULT RegisterArbitration();
   void Start();
   void End();
+  // XSessionMigrateHost: local user |user_index| hosts the session anew and
+  // gets its info to pass on, or for no user the info passed on is taken.
+  // Connections carry on under the new key.
+  X_RESULT MigrateHost(uint32_t user_index, uint32_t info_ptr);
+  // XSessionWriteStats for |xuid|, or every member for 0. No leaderboard
+  // takes them, so they go nowhere.
+  X_RESULT WriteStats(uint64_t xuid);
+  // XSessionFlushStats, with no written stats to send.
+  X_RESULT FlushStats();
   X_RESULT Modify(uint32_t flags, uint32_t max_public_slots,
                   uint32_t max_private_slots);
   // Fills XSESSION_LOCAL_DETAILS and as many members as fit in the buffer.
@@ -108,11 +133,22 @@ class XSession : public XObject {
 
   // A context of the user who created the session, 0 when unset.
   uint32_t CreatorContext(uint32_t id) const;
-  // Public and private slots the members take, with mutex_ held.
+  // The rest expect mutex_ held.
+  // Public and private slots the members take.
   std::pair<uint32_t, uint32_t> UsedSlots() const;
+  // Public and private slots others may still join.
+  std::pair<uint32_t, uint32_t> OpenSlots() const;
+  xam::SessionDescription Describe() const;
+  xam::PresenceSession DescribePresence() const;
+  // Lists the session as it is now, if it is listed.
+  void UpdateListing();
+  void Withdraw();
+  // Tells friends what the local members of a presence session do in it.
+  void UpdatePresence();
 
-  std::weak_ptr<net::SystemLink> system_link_;
+  std::weak_ptr<net::XNet> xnet_;
   std::optional<net::KeyId> registered_key_;
+  std::weak_ptr<net::LiveDirectory> directory_;
 
   // Requests for one session can arrive on several threads.
   std::mutex mutex_;
@@ -126,6 +162,9 @@ class XSession : public XObject {
   uint64_t nonce_ = 0;
   XSESSION_INFO info_{};
   std::vector<Member> members_;
+  bool listed_ = false;
+  // Local users whose presence the session sets.
+  std::vector<uint32_t> presence_users_;
 };
 
 }  // namespace kernel

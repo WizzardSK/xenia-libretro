@@ -85,7 +85,22 @@ class D3D12CommandProcessor final : public CommandProcessor {
 
   void RequestFrameTrace(const std::filesystem::path& root_path) override;
 
+  void TracePlaybackWillWriteMemory(uint32_t base_ptr,
+                                    uint32_t length) override;
   void TracePlaybackWroteMemory(uint32_t base_ptr, uint32_t length) override;
+  // Waits for all GPU work, then copies its output in [base, base + size) into
+  // guest RAM so the range can be read through the physical view, which read
+  // watches don't cover. Without zero-copy, resolve output otherwise reaches
+  // guest RAM only when the CPU faults on it and staged memexport output only
+  // at frame end.
+  bool AwaitGuestMemoryWrites(uint32_t base, uint32_t size) override {
+    if (!AwaitAllQueueOperationsCompletion()) {
+      return false;
+    }
+    FlushMemexportStagingReadback();
+    ProvideResolveOutput(base, size, false);
+    return true;
+  }
 
   void RestoreEdramSnapshot(const void* snapshot) override;
 
@@ -286,78 +301,7 @@ class D3D12CommandProcessor final : public CommandProcessor {
   void WriteRegisterForceinline(uint32_t index, uint32_t value);
   void WriteRegister(uint32_t index, uint32_t value) override;
 
-  virtual void WriteRegistersFromMem(uint32_t start_index, uint32_t* base,
-                                     uint32_t num_registers) override;
-  /*helper functions for WriteRegistersFromMem*/
-  XE_FORCEINLINE
-  void WriteShaderConstantsFromMem(uint32_t start_index, uint32_t* base,
-                                   uint32_t num_registers);
-  XE_FORCEINLINE
-  void WriteBoolLoopFromMem(uint32_t start_index, uint32_t* base,
-                            uint32_t num_registers);
-  XE_FORCEINLINE
-  void WriteFetchFromMem(uint32_t start_index, uint32_t* base,
-                         uint32_t num_registers);
-
-  void WritePossiblySpecialRegistersFromMem(uint32_t start_index,
-                                            uint32_t* base,
-                                            uint32_t num_registers);
-  template <uint32_t register_lower_bound, uint32_t register_upper_bound>
-  XE_FORCEINLINE void WriteRegisterRangeFromMem_WithKnownBound(
-      uint32_t start_index, uint32_t* base, uint32_t num_registers);
-  XE_FORCEINLINE
-  virtual void WriteRegisterRangeFromRing(xe::RingBuffer* ring, uint32_t base,
-                                          uint32_t num_registers) override;
-  template <uint32_t register_lower_bound, uint32_t register_upper_bound>
-  XE_FORCEINLINE void WriteRegisterRangeFromRing_WithKnownBound(
-      xe::RingBuffer* ring, uint32_t base, uint32_t num_registers);
-
-  XE_NOINLINE
-  void WriteRegisterRangeFromRing_WraparoundCase(xe::RingBuffer* ring,
-                                                 uint32_t base,
-                                                 uint32_t num_registers);
-  XE_NOINLINE
-  void WriteOneRegisterFromRing(uint32_t base, uint32_t num_times);
-
-  XE_FORCEINLINE
-  void WriteALURangeFromRing(xe::RingBuffer* ring, uint32_t base,
-                             uint32_t num_times);
-
-  XE_FORCEINLINE
-  void WriteFetchRangeFromRing(xe::RingBuffer* ring, uint32_t base,
-                               uint32_t num_times);
-
-  XE_FORCEINLINE
-  void WriteBoolRangeFromRing(xe::RingBuffer* ring, uint32_t base,
-                              uint32_t num_times);
-
-  XE_FORCEINLINE
-  void WriteLoopRangeFromRing(xe::RingBuffer* ring, uint32_t base,
-                              uint32_t num_times);
-
-  XE_FORCEINLINE
-  void WriteREGISTERSRangeFromRing(xe::RingBuffer* ring, uint32_t base,
-                                   uint32_t num_times);
-
-  XE_FORCEINLINE
-  void WriteALURangeFromMem(uint32_t start_index, uint32_t* base,
-                            uint32_t num_registers);
-
-  XE_FORCEINLINE
-  void WriteFetchRangeFromMem(uint32_t start_index, uint32_t* base,
-                              uint32_t num_registers);
-
-  XE_FORCEINLINE
-  void WriteBoolRangeFromMem(uint32_t start_index, uint32_t* base,
-                             uint32_t num_registers);
-
-  XE_FORCEINLINE
-  void WriteLoopRangeFromMem(uint32_t start_index, uint32_t* base,
-                             uint32_t num_registers);
-
-  XE_FORCEINLINE
-  void WriteREGISTERSRangeFromMem(uint32_t start_index, uint32_t* base,
-                                  uint32_t num_registers);
+#include "../register_write_command_processor_declare.h"
 
   void OnGammaRamp256EntryTableValueWritten() override;
   void OnGammaRampPWLValueWritten() override;
@@ -420,6 +364,7 @@ class D3D12CommandProcessor final : public CommandProcessor {
   // with the other fragments because the declarations below name its
   // ReadbackStagingSlot.
 #include "../command_processor_readback_staging.inc"
+  void SnapshotMemexportForReadback();
   void StageMemexportReadback();
   void FlushMemexportStagingReadback();
   void AwaitMemexportSubmission(uint64_t submission) {
@@ -438,8 +383,10 @@ class D3D12CommandProcessor final : public CommandProcessor {
     uint64_t key;
     uint32_t address;
     uint32_t length;
-    // Where address lies in the slot's buffer.
+    // Where address lies in the slot's snapshot of the range from before the
+    // export. Its output lies snapshot_size further.
     uint32_t offset;
+    uint32_t snapshot_size;
   };
   std::vector<MemexportStagedRange> memexport_staged_;
 
@@ -672,7 +619,6 @@ class D3D12CommandProcessor final : public CommandProcessor {
   CommandAllocator* command_allocator_submitted_last_ = nullptr;
   ID3D12GraphicsCommandList* command_list_ = nullptr;
   ID3D12GraphicsCommandList1* command_list_1_ = nullptr;
-  ID3D12GraphicsCommandList2* command_list_2_ = nullptr;
   ID3D12GraphicsCommandList9* command_list_9_ = nullptr;
   DeferredCommandList deferred_command_list_;
 
@@ -786,6 +732,7 @@ class D3D12CommandProcessor final : public CommandProcessor {
 
   struct ApplyGammaConstants {
     uint32_t size[2];
+    uint32_t color_space;
   };
   enum class ApplyGammaRootParameter : UINT {
     kConstants,

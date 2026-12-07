@@ -13,11 +13,15 @@
 #include <iomanip>
 #include <sstream>
 
+#include "xenia/base/clock.h"
 #include "xenia/base/math.h"
 #include "xenia/base/string_util.h"
+#include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/xam/live_friends.h"
+#include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_private.h"
-#include "xenia/kernel/xam/xam_system_link.h"
+#include "xenia/kernel/xam/xam_xnet.h"
 
 namespace xe {
 namespace kernel {
@@ -26,7 +30,8 @@ namespace xam {
 XamModule::XamModule(Emulator* emulator, KernelState* kernel_state)
     : KernelModule(kernel_state, "xe:\\xam.xex"),
       loader_data_(),
-      ethernet_intercept_(kernel_state) {
+      ethernet_intercept_(kernel_state),
+      task_pool_(kernel_state) {
   RegisterExportTable(export_resolver_);
 
   // Register all exported functions.
@@ -70,31 +75,135 @@ void XamModule::RegisterExportTable(xe::cpu::ExportResolver* export_resolver) {
 
 XamModule::~XamModule() {}
 
-std::shared_ptr<net::SystemLink> XamModule::system_link() {
-  std::lock_guard lock(system_link_mutex_);
-  if (!system_link_started_) {
-    system_link_started_ = true;
-    system_link_ = CreateSystemLink(kernel_state_, system_link_port_);
+std::shared_ptr<net::XNet> XamModule::xnet() {
+  std::shared_ptr<net::XNet> xnet;
+  bool started = false;
+  bool online = false;
+  {
+    std::lock_guard lock(xnet_mutex_);
+    if (!xnet_started_) {
+      xnet_started_ = true;
+      xnet_ = CreateXNet(kernel_state_, system_link_port_);
+      if (xnet_) {
+        online = xnet_->SetOnline(LiveProfileSignedIn(kernel_state_));
+        net::LivePresence::Handlers handlers;
+        handlers.presence = [this](const net::presence::User& user,
+                                   bool online) {
+          UpdateFriend(kernel_state_, live_users_, user, online);
+        };
+        handlers.invite = [this](const net::presence::Invite& invite) {
+          ReceiveFriendInvite(kernel_state_, invite);
+        };
+        handlers.answer = [this](const net::presence::Answer& answer) {
+          ReceiveInviteAnswer(kernel_state_, answer);
+        };
+        auto presence = std::make_shared<net::LivePresence>(handlers);
+        xnet_->AddService(presence);
+        const auto& keys = xnet_->broadcast_keys();
+        std::lock_guard presence_lock(presence_mutex_);
+        live_presence_ = std::move(presence);
+        title_keys_ = {keys.authentication, keys.cipher};
+        started = true;
+      }
+    }
+    xnet = xnet_;
   }
-  return system_link_;
+  // It comes up with the title's networking, which a toast wouldn't tell
+  // anything about.
+  if (online) {
+    ReportLiveConnection(kernel_state_, true, /*show=*/false);
+  }
+  // Users already signed in to Live show up on the LAN.
+  if (started) {
+    PublishPresence(kernel_state_);
+  }
+  return xnet;
+}
+
+std::shared_ptr<net::XNet> XamModule::started_xnet() {
+  std::lock_guard lock(xnet_mutex_);
+  return xnet_;
+}
+
+std::shared_ptr<net::LiveDirectory> XamModule::live_directory() {
+  auto xnet = this->xnet();
+  std::lock_guard lock(xnet_mutex_);
+  // Not once XNet shut down.
+  if (!live_directory_ && xnet && xnet == xnet_) {
+    live_directory_ = std::make_shared<net::LiveDirectory>(*xnet);
+    xnet->AddService(live_directory_);
+  }
+  return live_directory_;
+}
+
+std::shared_ptr<net::PresenceBackend> XamModule::presence_backend() {
+  std::lock_guard lock(presence_mutex_);
+  return live_presence_;
+}
+
+std::optional<net::secure::RegistrationKeys> XamModule::title_keys() {
+  std::lock_guard lock(presence_mutex_);
+  return title_keys_;
+}
+
+void XamModule::ShutdownXNet() {
+  // Asked outside xnet_mutex_, as online() takes the XNet's own. The
+  // reference goes before the move below, so the XNet still ends there.
+  bool online;
+  {
+    const auto current = started_xnet();
+    online = current && current->online();
+  }
+  {
+    // Destroyed once the mutexes are released, as that joins the worker.
+    std::shared_ptr<net::XNet> xnet;
+    std::shared_ptr<net::LiveDirectory> live_directory;
+    std::shared_ptr<net::LivePresence> live_presence;
+    std::scoped_lock lock(xnet_mutex_, presence_mutex_);
+    xnet_started_ = true;
+    xnet = std::move(xnet_);
+    live_directory = std::move(live_directory_);
+    live_presence = std::move(live_presence_);
+  }
+  // Nobody's presence is heard until the next title's XNet starts.
+  kernel_state_->emulator()->live_friends()->SetAllOffline(
+      Clock::QueryGuestSystemTime());
+  // The title is closing, which needs no toast.
+  if (online) {
+    ReportLiveConnection(kernel_state_, false, /*show=*/false);
+  }
+}
+
+XamModule::LocalPresences XamModule::local_presence() {
+  std::lock_guard lock(presence_mutex_);
+  return local_presence_;
+}
+
+void XamModule::EditLocalPresence(
+    uint32_t user_index, const std::function<void(LocalPresence&)>& edit) {
+  if (user_index >= XUserMaxUserCount) {
+    return;
+  }
+  std::lock_guard lock(presence_mutex_);
+  edit(local_presence_[user_index]);
 }
 
 uint32_t XamModule::SetSystemLinkPort(uint16_t port) {
-  std::lock_guard lock(system_link_mutex_);
-  if (system_link_) {
-    return system_link_->SetSystemLinkPort(port);
+  std::lock_guard lock(xnet_mutex_);
+  if (xnet_) {
+    return xnet_->SetSystemLinkPort(port);
   }
   system_link_port_ = port;
   return 0;
 }
 
 uint16_t XamModule::system_link_port() {
-  std::lock_guard lock(system_link_mutex_);
-  return system_link_ ? system_link_->system_link_port() : system_link_port_;
+  std::lock_guard lock(xnet_mutex_);
+  return xnet_ ? xnet_->system_link_port() : system_link_port_;
 }
 
 void XamModule::StartXNet(bool wsa, std::span<const uint8_t> params) {
-  std::lock_guard lock(xnet_mutex_);
+  std::lock_guard lock(xnet_wsa_startup_mutex_);
   if (!xnet_starts_ && !wsa_starts_) {
     xnet_startup_params_ = net::NormalizeStartupParams(params);
   }
@@ -102,7 +211,7 @@ void XamModule::StartXNet(bool wsa, std::span<const uint8_t> params) {
 }
 
 void XamModule::CleanupXNet(bool wsa) {
-  std::lock_guard lock(xnet_mutex_);
+  std::lock_guard lock(xnet_wsa_startup_mutex_);
   auto& starts = wsa ? wsa_starts_ : xnet_starts_;
   if (starts) {
     --starts;
@@ -110,7 +219,7 @@ void XamModule::CleanupXNet(bool wsa) {
 }
 
 net::StartupParams XamModule::xnet_startup_params() {
-  std::lock_guard lock(xnet_mutex_);
+  std::lock_guard lock(xnet_wsa_startup_mutex_);
   return xnet_startup_params_;
 }
 

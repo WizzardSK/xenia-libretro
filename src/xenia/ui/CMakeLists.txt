@@ -13,7 +13,8 @@ if(_ui_exclude AND _ui_srcs)
 endif()
 target_link_libraries(xenia-ui PUBLIC xenia-base)
 if(WIN32)
-  target_link_libraries(xenia-ui PRIVATE dxgi)
+  # winhttp: IPv6 fast fallback in http_download_wx.cc.
+  target_link_libraries(xenia-ui PRIVATE dxgi winhttp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # fontconfig: imgui_drawer.cc font lookup. No xcb or X11: the core creates
   # no Vulkan surface, the frontend owns the window.

@@ -23,7 +23,6 @@
 #include "xenia/memory.h"
 
 namespace xe {
-class ByteStream;
 class Emulator;
 }  // namespace xe
 
@@ -186,7 +185,6 @@ class XObject {
     }
   }
 
-  XObject(Type type);
   XObject(KernelState* kernel_state, Type type, bool host_object = false);
   virtual ~XObject();
 
@@ -228,10 +226,6 @@ class XObject {
   void Release();
   X_STATUS Delete();
 
-  virtual bool Save(ByteStream* stream) { return false; }
-  static object_ref<XObject> Restore(KernelState* kernel_state, Type type,
-                                     ByteStream* stream);
-
   static constexpr bool is_handle_host_object(X_HANDLE handle) {
     return handle > XObject::kHandleHostBase && handle < XObject::kHandleBase;
   };
@@ -263,6 +257,17 @@ class XObject {
                                        void* native_ptr,
                                        X_OBJECT_TYPES as_type = UndefinedObject,
                                        bool already_locked = false);
+  // An event header no XObject wraps has no waiters, so these work on its
+  // guest bytes and stash nothing, as the console only writes a header's wait
+  // list when a thread blocks. The wait returns false when it has to block.
+  static bool TryWaitUnwrappedEvent(KernelState* kernel_state,
+                                    void* native_ptr);
+  static bool TrySetUnwrappedEvent(KernelState* kernel_state, void* native_ptr,
+                                   int32_t* old_signal_state);
+  // Releases the handle stashed in a header that is about to be initialized
+  // again, if it still belongs to the object for that header.
+  static void ReleaseStashedHandle(KernelState* kernel_state,
+                                   X_DISPATCH_HEADER* header);
 
   // Priority increment stored by the most recent signal operation
   // (KeSetEvent, KeReleaseSemaphore, etc.).  Read by the waiter on wake
@@ -276,9 +281,6 @@ class XObject {
   }
 
  protected:
-  bool SaveObject(ByteStream* stream);
-  bool RestoreObject(ByteStream* stream);
-
   // Called on successful wait.
   virtual void WaitCallback() {}
   virtual xe::threading::WaitHandle* GetWaitHandle() { return nullptr; }

@@ -59,8 +59,6 @@ class LibretroAudioDriver : public AudioDriver {
   void Shutdown() override;
 
   void SubmitFrame(float* samples) override;
-  void Pause() override;
-  void Resume() override;
   void SetVolume(float volume) override;
 
   // Adds up to `samples` interleaved output samples of this driver's ring to
@@ -83,7 +81,6 @@ class LibretroAudioDriver : public AudioDriver {
   bool need_format_conversion_ = true;
   LibretroAudioRingBuffer ring_;
   std::atomic<float> volume_{1.0f};
-  std::atomic<bool> paused_{false};
   // Linear resampling to 48 kHz: position between the last two input frames.
   double resample_pos_ = 0.0;
   float last_[6] = {};

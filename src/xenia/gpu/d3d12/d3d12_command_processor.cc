@@ -137,6 +137,19 @@ void D3D12CommandProcessor::RequestFrameTrace(
   CommandProcessor::RequestFrameTrace(root_path);
 }
 
+void D3D12CommandProcessor::TracePlaybackWillWriteMemory(uint32_t base_ptr,
+                                                         uint32_t length) {
+  if (shared_memory_->is_zero_copy() && length) {
+    // Zero-copy GPU accesses read guest RAM directly so they have to finish
+    // before playback overwrites it.
+    AwaitAllQueueOperationsCompletion();
+  }
+  // Playback writes through the physical view, which the resolve read watch
+  // doesn't protect. Older resolve output lands first, as it does before a
+  // guest CPU write.
+  PrepareResolvePagesForWrite(base_ptr, length);
+}
+
 void D3D12CommandProcessor::TracePlaybackWroteMemory(uint32_t base_ptr,
                                                      uint32_t length) {
   shared_memory_->MemoryInvalidationCallback(base_ptr, length, true);
@@ -607,7 +620,6 @@ bool D3D12CommandProcessor::SetupContext() {
   // Initially in open state, wait until a deferred command list submission.
   command_list_->Close();
   command_list_->QueryInterface(IID_PPV_ARGS(&command_list_1_));
-  command_list_->QueryInterface(IID_PPV_ARGS(&command_list_2_));
   command_list_->QueryInterface(IID_PPV_ARGS(&command_list_9_));
 
   bindless_resources_used_ =
@@ -667,20 +679,18 @@ bool D3D12CommandProcessor::SetupContext() {
     return false;
   }
 
-  // ROV always uses Xenos' MSAA sample positions.
-  // xenos_sample_positions targets host RTs with programmable position support.
+  // ROV uses Xenos' MSAA sample positions. Host render targets keep the
+  // default ones, as with Xenos ones their depth surfaces end up associated
+  // with the default pattern and the bottom tiles of tiled MSAA titles break.
   xenos_sample_positions_used_ =
       command_list_1_ != nullptr &&
       provider.GetProgrammableSamplePositionsTier() !=
           D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_NOT_SUPPORTED &&
-      (render_target_cache_->GetPath() ==
-           RenderTargetCache::Path::kPixelShaderInterlock ||
-       cvars::xenos_sample_positions);
+      render_target_cache_->GetPath() ==
+          RenderTargetCache::Path::kPixelShaderInterlock;
 
-  // Hybrid RTV queries count pre-test coverage in the pixel shader and clear
-  // their counter slot with WriteBufferImmediate, so they need CommandList2.
+  // Hybrid RTV queries count pre-test coverage in the pixel shader.
   zpd_hybrid_supported_ = cvars::occlusion_query_full_counters &&
-                          command_list_2_ &&
                           render_target_cache_->GetPath() ==
                               RenderTargetCache::Path::kHostRenderTargets;
   // The pixel shader interlock path applies the depth bias in the shader.
@@ -1153,7 +1163,7 @@ bool D3D12CommandProcessor::SetupContext() {
   }
 
   // Resolve downscale compute shader for scaled resolution readback.
-  // Root parameter 0: Constants (scale_x, scale_y, pixel_size_log2, tile_count)
+  // Root parameter 0: ResolveDownscaleConstants
   // Root parameter 1: Source SRV (ByteAddressBuffer)
   // Root parameter 2: Destination UAV (RWByteAddressBuffer)
   {
@@ -1518,7 +1528,6 @@ void D3D12CommandProcessor::ShutdownContext() {
 
   deferred_command_list_.Reset();
   ui::d3d12::util::ReleaseAndNull(command_list_1_);
-  ui::d3d12::util::ReleaseAndNull(command_list_2_);
   ui::d3d12::util::ReleaseAndNull(command_list_9_);
   ui::d3d12::util::ReleaseAndNull(command_list_);
   ClearCommandAllocatorCache();
@@ -1627,146 +1636,6 @@ void D3D12CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
   WriteRegisterForceinline(index, value);
 }
 
-void D3D12CommandProcessor::WriteRegistersFromMem(uint32_t start_index,
-                                                  uint32_t* base,
-                                                  uint32_t num_registers) {
-  WriteRegisterRangeFromMem_WithKnownBound<0, 0xFFFF>(start_index, base,
-                                                      num_registers);
-}
-
-void D3D12CommandProcessor::WriteALURangeFromRing(xe::RingBuffer* ring,
-                                                  uint32_t base,
-                                                  uint32_t num_times) {
-  WriteRegisterRangeFromRing_WithKnownBound<
-      XE_GPU_REG_SHADER_CONSTANT_000_X, XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0>(
-      ring, base + XE_GPU_REG_SHADER_CONSTANT_000_X, num_times);
-}
-
-void D3D12CommandProcessor::WriteFetchRangeFromRing(xe::RingBuffer* ring,
-                                                    uint32_t base,
-                                                    uint32_t num_times) {
-  WriteRegisterRangeFromRing_WithKnownBound<0x4800, 0x5002>(ring, base + 0x4800,
-                                                            num_times);
-}
-
-XE_FORCEINLINE
-void D3D12CommandProcessor::WriteBoolRangeFromRing(xe::RingBuffer* ring,
-                                                   uint32_t base,
-                                                   uint32_t num_times) {
-  // D3D12CommandProcessor::WriteRegisterRangeFromRing(ring, base + 0x4900,
-  //                                                   num_times);
-
-  WriteRegisterRangeFromRing_WithKnownBound<0x4900, 0x5002>(ring, base + 0x4900,
-                                                            num_times);
-}
-
-XE_FORCEINLINE
-void D3D12CommandProcessor::WriteLoopRangeFromRing(xe::RingBuffer* ring,
-                                                   uint32_t base,
-                                                   uint32_t num_times) {
-  // D3D12CommandProcessor::WriteRegisterRangeFromRing(ring, base + 0x4908,
-  //                                                   num_times);
-
-  WriteRegisterRangeFromRing_WithKnownBound<0x4908, 0x5002>(ring, base + 0x4908,
-                                                            num_times);
-}
-
-XE_FORCEINLINE
-void D3D12CommandProcessor::WriteREGISTERSRangeFromRing(xe::RingBuffer* ring,
-                                                        uint32_t base,
-                                                        uint32_t num_times) {
-  // D3D12CommandProcessor::WriteRegisterRangeFromRing(ring, base + 0x2000,
-  //                                                  num_times);
-
-  WriteRegisterRangeFromRing_WithKnownBound<0x2000, 0x2000 + 0x800>(
-      ring, base + 0x2000, num_times);
-}
-
-XE_FORCEINLINE
-void D3D12CommandProcessor::WriteALURangeFromMem(uint32_t start_index,
-                                                 uint32_t* base,
-                                                 uint32_t num_registers) {
-  WriteRegisterRangeFromMem_WithKnownBound<
-      XE_GPU_REG_SHADER_CONSTANT_000_X, XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0>(
-      start_index + 0x4000, base, num_registers);
-}
-
-XE_FORCEINLINE
-void D3D12CommandProcessor::WriteFetchRangeFromMem(uint32_t start_index,
-                                                   uint32_t* base,
-                                                   uint32_t num_registers) {
-  WriteRegisterRangeFromMem_WithKnownBound<0x4800, 0x5002>(start_index + 0x4800,
-                                                           base, num_registers);
-}
-
-XE_FORCEINLINE
-void D3D12CommandProcessor::WriteBoolRangeFromMem(uint32_t start_index,
-                                                  uint32_t* base,
-                                                  uint32_t num_registers) {
-  WriteRegisterRangeFromMem_WithKnownBound<0x4900, 0x5002>(start_index + 0x4900,
-                                                           base, num_registers);
-}
-
-XE_FORCEINLINE
-void D3D12CommandProcessor::WriteLoopRangeFromMem(uint32_t start_index,
-                                                  uint32_t* base,
-                                                  uint32_t num_registers) {
-  WriteRegisterRangeFromMem_WithKnownBound<0x4908, 0x5002>(start_index + 0x4908,
-                                                           base, num_registers);
-}
-
-XE_FORCEINLINE
-void D3D12CommandProcessor::WriteREGISTERSRangeFromMem(uint32_t start_index,
-                                                       uint32_t* base,
-                                                       uint32_t num_registers) {
-  WriteRegisterRangeFromMem_WithKnownBound<0x2000, 0x2000 + 0x800>(
-      start_index + 0x2000, base, num_registers);
-}
-/*
-wraparound rarely happens, so its best to hoist this out of
-writeregisterrangefromring, and structure the two functions so that this can be
-tail called
-*/
-XE_NOINLINE
-void D3D12CommandProcessor::WriteRegisterRangeFromRing_WraparoundCase(
-    xe::RingBuffer* ring, uint32_t base, uint32_t num_registers) {
-  // we already brought it into L2 earlier
-  RingBuffer::ReadRange range =
-      ring->BeginPrefetchedRead<swcache::PrefetchTag::Level1>(num_registers *
-                                                              sizeof(uint32_t));
-
-  uint32_t num_regs_firstrange =
-      static_cast<uint32_t>(range.first_length / sizeof(uint32_t));
-
-  D3D12CommandProcessor::WriteRegistersFromMem(
-      base, reinterpret_cast<uint32_t*>(const_cast<uint8_t*>(range.first)),
-      num_regs_firstrange);
-
-  D3D12CommandProcessor::WriteRegistersFromMem(
-      base + num_regs_firstrange,
-      reinterpret_cast<uint32_t*>(const_cast<uint8_t*>(range.second)),
-      num_registers - num_regs_firstrange);
-
-  ring->EndRead(range);
-}
-void D3D12CommandProcessor::WriteRegisterRangeFromRing(xe::RingBuffer* ring,
-                                                       uint32_t base,
-                                                       uint32_t num_registers) {
-  RingBuffer::ReadRange range =
-      ring->BeginRead(num_registers * sizeof(uint32_t));
-
-  XE_LIKELY_IF(!range.second) {
-    WriteRegistersFromMem(
-        base, reinterpret_cast<uint32_t*>(const_cast<uint8_t*>(range.first)),
-        num_registers);
-
-    ring->EndRead(range);
-  }
-  else {
-    return WriteRegisterRangeFromRing_WraparoundCase(ring, base, num_registers);
-  }
-}
-
 template <uint32_t register_lower_bound, uint32_t register_upper_bound>
 constexpr bool bounds_may_have_reg(uint32_t reg) {
   return reg >= register_lower_bound && reg < register_upper_bound;
@@ -1828,6 +1697,12 @@ void D3D12CommandProcessor::WriteShaderConstantsFromMem(
                              num_registers);
 }
 XE_FORCEINLINE
+void D3D12CommandProcessor::WriteRegularRegistersFromMem(
+    uint32_t start_index, uint32_t* base, uint32_t num_registers) {
+  copy_and_swap_32_unaligned(&register_file_->values[start_index], base,
+                             num_registers);
+}
+XE_FORCEINLINE
 void D3D12CommandProcessor::WriteBoolLoopFromMem(uint32_t start_index,
                                                  uint32_t* base,
                                                  uint32_t num_registers) {
@@ -1853,136 +1728,10 @@ void D3D12CommandProcessor::WriteFetchFromMem(uint32_t start_index,
                              num_registers);
 }
 
-void D3D12CommandProcessor::WritePossiblySpecialRegistersFromMem(
-    uint32_t start_index, uint32_t* base, uint32_t numregs) {
-  uint32_t end = numregs + start_index;
-  for (uint32_t index = start_index; index < end; ++index, ++base) {
-    uint32_t value = xe::load_and_swap<uint32_t>(base);
+#define COMMAND_PROCESSOR D3D12CommandProcessor
+#include "../register_write_command_processor_implement.h"
+#undef COMMAND_PROCESSOR
 
-    register_file_->values[index] = value;
-
-    unsigned expr = 0;
-
-    expr |= (index - XE_GPU_REG_SCRATCH_REG0 < 8);
-
-    expr |= (index == XE_GPU_REG_COHER_STATUS_HOST);
-
-    expr |= ((index - XE_GPU_REG_DC_LUT_RW_INDEX) <=
-             (XE_GPU_REG_DC_LUT_30_COLOR - XE_GPU_REG_DC_LUT_RW_INDEX));
-
-    if (expr == 0) {
-    } else {
-      HandleSpecialRegisterWrite(index, value);
-    }
-  }
-}
-template <uint32_t register_lower_bound, uint32_t register_upper_bound>
-XE_FORCEINLINE void
-D3D12CommandProcessor::WriteRegisterRangeFromMem_WithKnownBound(
-    uint32_t start_index, uint32_t* base, uint32_t num_registers) {
-  uint32_t end = start_index + num_registers;
-  LogRegisterSets(start_index, base, num_registers);
-  uint32_t current_index = start_index;
-
-  auto get_end_before_qty = [&end, current_index](uint32_t regnum) {
-    return std::min<uint32_t>(regnum, end) - current_index;
-  };
-#define REGULAR_WRITE_CALLBACK(s, e, i, b, n) \
-  copy_and_swap_32_unaligned(&register_file_->values[i], b, n)
-#define WRITE_FETCH_CONSTANTS_CALLBACK(str, er, ind, b, n) \
-  WriteFetchFromMem(ind, b, n)
-#define SPECIAL_REG_RANGE_CALLBACK(str, edr, ind, bs, n) \
-  WritePossiblySpecialRegistersFromMem(ind, bs, n)
-#define WRITE_SHADER_CONSTANTS_CALLBACK(start_range, end_range, index, base, \
-                                        n)                                   \
-  WriteShaderConstantsFromMem(index, base, n)
-#define WRITE_BOOL_LOOP_CALLBACK(s, e, i, b, n) WriteBoolLoopFromMem(i, b, n)
-
-#define DO_A_RANGE(start_range, end_range, cb)                       \
-  if constexpr (start_range >= register_lower_bound ||               \
-                end_range > register_lower_bound) {                  \
-    if (current_index < (end_range)) {                               \
-      uint32_t ntowrite = get_end_before_qty(end_range);             \
-      cb((start_range), (end_range), current_index, base, ntowrite); \
-      current_index += ntowrite;                                     \
-      base += ntowrite;                                              \
-    }                                                                \
-    if (current_index >= end) {                                      \
-      return;                                                        \
-    }                                                                \
-  }
-
-#define REFRESH_MSVC_RANGE()                              \
-  XE_MSVC_ASSUME(current_index >= register_lower_bound && \
-                 current_index < register_upper_bound)
-
-  REFRESH_MSVC_RANGE();
-
-  DO_A_RANGE(0, XE_GPU_REG_SCRATCH_REG0, REGULAR_WRITE_CALLBACK);
-  REFRESH_MSVC_RANGE();
-  DO_A_RANGE(XE_GPU_REG_SCRATCH_REG0, XE_GPU_REG_DC_LUT_30_COLOR + 1,
-             SPECIAL_REG_RANGE_CALLBACK);
-  REFRESH_MSVC_RANGE();
-  DO_A_RANGE(XE_GPU_REG_DC_LUT_30_COLOR + 1, XE_GPU_REG_SHADER_CONSTANT_000_X,
-             REGULAR_WRITE_CALLBACK);
-  REFRESH_MSVC_RANGE();
-  DO_A_RANGE(XE_GPU_REG_SHADER_CONSTANT_000_X,
-             XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0,
-             WRITE_SHADER_CONSTANTS_CALLBACK);
-  REFRESH_MSVC_RANGE();
-  DO_A_RANGE(XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0,
-             XE_GPU_REG_SHADER_CONSTANT_FETCH_31_5 + 1,
-             WRITE_FETCH_CONSTANTS_CALLBACK);
-  REFRESH_MSVC_RANGE();
-  DO_A_RANGE(XE_GPU_REG_SHADER_CONSTANT_BOOL_000_031,
-             XE_GPU_REG_SHADER_CONSTANT_LOOP_31 + 1, WRITE_BOOL_LOOP_CALLBACK);
-  REFRESH_MSVC_RANGE();
-  DO_A_RANGE(XE_GPU_REG_SHADER_CONSTANT_LOOP_31 + 1, 65536,
-             REGULAR_WRITE_CALLBACK);
-}
-template <uint32_t register_lower_bound, uint32_t register_upper_bound>
-XE_FORCEINLINE void
-D3D12CommandProcessor::WriteRegisterRangeFromRing_WithKnownBound(
-    xe::RingBuffer* ring, uint32_t base, uint32_t num_registers) {
-  RingBuffer::ReadRange range =
-      ring->BeginRead(num_registers * sizeof(uint32_t));
-
-  XE_LIKELY_IF(!range.second) {
-    WriteRegisterRangeFromMem_WithKnownBound<register_lower_bound,
-                                             register_upper_bound>(
-        base, reinterpret_cast<uint32_t*>(const_cast<uint8_t*>(range.first)),
-        num_registers);
-
-    ring->EndRead(range);
-  }
-  else {
-    return WriteRegisterRangeFromRing_WraparoundCase(ring, base, num_registers);
-  }
-}
-XE_NOINLINE
-void D3D12CommandProcessor::WriteOneRegisterFromRing(uint32_t base,
-                                                     uint32_t num_times) {
-  auto read = reader_.BeginPrefetchedRead<swcache::PrefetchTag::Level1>(
-      num_times * sizeof(uint32_t));
-
-  uint32_t first_length = read.first_length / sizeof(uint32_t);
-
-  for (uint32_t i = 0; i < first_length; ++i) {
-    D3D12CommandProcessor::WriteRegister(
-        base, xe::load_and_swap<uint32_t>(read.first + (sizeof(uint32_t) * i)));
-  }
-
-  XE_UNLIKELY_IF(read.second) {
-    uint32_t second_length = read.second_length / sizeof(uint32_t);
-
-    for (uint32_t i = 0; i < second_length; ++i) {
-      D3D12CommandProcessor::WriteRegister(
-          base,
-          xe::load_and_swap<uint32_t>(read.second + (sizeof(uint32_t) * i)));
-    }
-  }
-  reader_.EndRead(read);
-}
 void D3D12CommandProcessor::OnGammaRamp256EntryTableValueWritten() {
   gamma_ramp_256_entry_table_up_to_date_ = false;
 }
@@ -2220,6 +1969,7 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
         ApplyGammaConstants apply_gamma_constants;
         apply_gamma_constants.size[0] = uint32_t(swap_texture_desc.Width);
         apply_gamma_constants.size[1] = uint32_t(swap_texture_desc.Height);
+        apply_gamma_constants.color_space = swap_color_space_;
         deferred_command_list_.D3DSetComputeRoot32BitConstants(
             UINT(ApplyGammaRootParameter::kConstants),
             sizeof(apply_gamma_constants) / sizeof(uint32_t),
@@ -2593,6 +2343,13 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
     return IssueCopy();
   }
 
+  // A trace records guest RAM the GPU copies from when the command processor
+  // gets there, so export output still in flight has to land first.
+  if (trace_writer_.is_open() && shared_memory_->GetHostBuffer() != nullptr &&
+      memexport_last_submission_ > GetCompletedSubmission()) {
+    AwaitMemexportSubmission(memexport_last_submission_);
+  }
+
   if (regs.Get<reg::RB_SURFACE_INFO>().surface_pitch == 0) {
     // Doesn't actually draw.
     // TODO(Triang3l): Do something so memexport still works in this case maybe?
@@ -2651,8 +2408,16 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   // Exports land in guest RAM through the host buffer.
   if (cvars::memexport_enable && shared_memory_->GetHostBuffer() != nullptr) {
     for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
-      ProvideResolveOutputForGpuWrite(memexport_range.base_address_dwords << 2,
-                                      memexport_range.size_bytes);
+      ProvideResolveOutputForGpuAccess(memexport_range.base_address_dwords << 2,
+                                       memexport_range.size_bytes);
+    }
+    // An export draw reads its inputs through the host buffer too.
+    if (memexport_used) {
+      ProvideResolveOutputForDrawInputs(
+          regs, *vertex_shader, pixel_shader,
+          index_buffer_info ? xenos::CpuToGpu(index_buffer_info->guest_base)
+                            : 0,
+          index_buffer_info ? uint32_t(index_buffer_info->length) : 0);
     }
   }
 
@@ -2688,16 +2453,32 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   // instead, and when memexport_enable asks for device-local output.
   bool route_to_host = false;
   if (cvars::memexport_enable && shared_memory_->GetHostBuffer() != nullptr) {
+    uint32_t guest_index_length =
+        primitive_processing_result.index_buffer_type ==
+                PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA
+            ? primitive_processing_result.guest_draw_vertex_count *
+                  uint32_t(sizeof(uint32_t))
+            : 0;
     route_to_host =
         memexport_used ||
         (any_memexport_pages_written_ &&
-         ((primitive_processing_result.index_buffer_type ==
-               PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA &&
-           IsMemexportRange(
-               primitive_processing_result.guest_index_base,
-               primitive_processing_result.guest_draw_vertex_count *
-                   uint32_t(sizeof(uint32_t)))) ||
-          VertexFetchInMemexportRange(regs, *vertex_shader)));
+         ((guest_index_length &&
+           IsMemexportRange(primitive_processing_result.guest_index_base,
+                            guest_index_length)) ||
+          VertexFetchInMemexportRange(regs, *vertex_shader, pixel_shader)));
+    // Resolve output reaches guest RAM only once something needs it there. A
+    // draw only reading export output reads the shared memory buffer instead
+    // while its inputs hold resolve output not copied yet, with the export
+    // output among them copied there first.
+    if (route_to_host && !memexport_used &&
+        DrawInputsHaveUncopiedResolveOutput(
+            regs, *vertex_shader, pixel_shader,
+            primitive_processing_result.guest_index_base, guest_index_length)) {
+      route_to_host = false;
+      EnsureDrawInputsInDeviceBuffer(
+          regs, *vertex_shader, pixel_shader,
+          primitive_processing_result.guest_index_base, guest_index_length);
+    }
   }
 
   reg::RB_DEPTHCONTROL normalized_depth_control =
@@ -2729,6 +2510,18 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
       pipeline_cache_->GetCurrentSpirvVertexShaderModification(
           *vertex_shader, primitive_processing_result.host_vertex_shader_type,
           interpolator_mask));
+
+  // Put the window offset into the EDRAM bases when possible.
+  int32_t window_offset_tiles = render_target_cache_->GetWindowOffsetTiles(
+      regs, normalized_depth_control, normalized_color_mask, frame_current_);
+
+  // Set up the render targets - this may perform dispatches and draws.
+  if (!render_target_cache_->Update(
+          is_rasterization_done, normalized_depth_control,
+          normalized_color_mask, *vertex_shader, window_offset_tiles)) {
+    return false;
+  }
+  // The update decides whether the depth is converted to float24.
   SpirvShaderTranslator::Modification pixel_shader_modification(
       pixel_shader ? pipeline_cache_->GetCurrentSpirvPixelShaderModification(
                          *pixel_shader, interpolator_mask, ps_param_gen_pos,
@@ -2757,16 +2550,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
     }
   }
 
-  // Put the window offset into the EDRAM bases when possible.
-  int32_t window_offset_tiles = render_target_cache_->GetWindowOffsetTiles(
-      regs, normalized_depth_control, normalized_color_mask, frame_current_);
-
-  // Set up the render targets - this may perform dispatches and draws.
-  if (!render_target_cache_->Update(
-          is_rasterization_done, normalized_depth_control,
-          normalized_color_mask, *vertex_shader, window_offset_tiles)) {
-    return false;
-  }
   const char* stand_in_wait_reason =
       render_target_cache_->GetPipelineStandInWaitReason(
           frame_current_, *vertex_shader, pixel_shader, memexport_used_vertex,
@@ -2808,7 +2591,10 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   async_draw.interpreter_eligible = CanInterpretVertexShader(
       *vertex_shader, active_vertex_shader_ucode_address(),
       primitive_processing_result.host_vertex_shader_type,
-      primitive_processing_result.host_primitive_type);
+      primitive_processing_result.host_primitive_type,
+      vertex_shader_modification.vertex.z_clip_distances ||
+          vertex_shader_modification.vertex.guard_band_clip_distances ||
+          vertex_shader_modification.vertex.discard_band_cull_distances);
   const AsyncPipelinePlan async_plan = PlanAsyncPipeline(async_draw);
   void* pipeline_handle;
   ID3D12RootSignature* root_signature;
@@ -2955,10 +2741,12 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
       true, D3D12_VIEWPORT_BOUNDS_MAX, D3D12_VIEWPORT_BOUNDS_MAX, false,
       normalized_depth_control,
       host_render_targets_used &&
-          render_target_cache_->depth_float24_convert_in_pixel_shader(),
+          (render_target_cache_->depth_float24_convert_in_pixel_shader() ||
+           render_target_cache_->IsDrawDepthFloat24Converted()),
       host_render_targets_used, pixel_shader && pixel_shader->writes_depth(),
       !host_render_targets_used || xenos_sample_positions_used_);
-  gviargs.SetupRegisterValues(regs, window_offset_tiles != 0);
+  gviargs.SetupRegisterValues(regs, window_offset_tiles != 0,
+                              pipeline_cache_->raw_clipping_supported());
 
   if (gviargs == previous_viewport_info_args_) {
     viewport_info = previous_viewport_info_;
@@ -3059,9 +2847,14 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
             return false;
         }
         // Mask to physical like the shader - the guest may use a mirror window.
-        vfetch_addresses[vfetch_current_queued] =
-            xenos::CpuToGpu(vfetch_constant.address << 2) >> 2;
-        vfetch_sizes[vfetch_current_queued++] = vfetch_constant.size;
+        uint32_t vfetch_start = xenos::CpuToGpu(vfetch_constant.address << 2);
+        uint32_t vfetch_length = vfetch_constant.size << 2;
+        draw_util::GetVertexFetchReadRange(
+            regs, *vertex_shader,
+            primitive_processing_result.host_vertex_shader_type, vfetch_index,
+            vfetch_start, vfetch_length);
+        vfetch_addresses[vfetch_current_queued] = vfetch_start >> 2;
+        vfetch_sizes[vfetch_current_queued++] = vfetch_length >> 2;
       }
     }
 
@@ -3103,6 +2896,13 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
         return false;
       }
     }
+  }
+  // Without the host buffer the output is read back and only the bytes the draw
+  // changed are copied out, as the CPU may write the rest of the range in the
+  // meantime. A snapshot from before the draw tells them apart.
+  if (memexport_used && !route_to_host && !shared_memory_->is_zero_copy() &&
+      cvars::memexport_enable) {
+    SnapshotMemexportForReadback();
   }
   // Primitive topology.
   D3D_PRIMITIVE_TOPOLOGY primitive_topology;
@@ -3331,49 +3131,47 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   return true;
 }
 
-// Records copies of this draw's export output into staging buffers. The copy
-// out waits, so it is deferred to FlushMemexportStagingReadback, where one wait
-// covers every producer since the last one.
-void D3D12CommandProcessor::StageMemexportReadback() {
-  if (memexport_ranges_.empty()) {
-    return;
-  }
-  shared_memory_->UseAsCopySource();
-  SubmitBarriers();
+// Records copies of this draw's export ranges from before it into the snapshot
+// half of their staging slots.
+void D3D12CommandProcessor::SnapshotMemexportForReadback() {
+  PrepareMemexportDrawStaging();
   ID3D12Resource* device_buffer = shared_memory_->GetBuffer();
-  for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
-    uint32_t base_bytes = memexport_range.base_address_dwords << 2;
-    if (base_bytes >= SharedMemory::kBufferSize) {
+  for (const MemexportDrawStaging& staging : memexport_draw_staging_) {
+    if (!staging.snapshot) {
       continue;
     }
-    uint32_t size_bytes = std::min(memexport_range.size_bytes,
-                                   SharedMemory::kBufferSize - base_bytes);
-    // The declared capacity can run past what the guest committed, and the
-    // copy out would write guest memory that isn't there.
-    size_bytes = WritableGuestRangeLength(base_bytes, size_bytes);
-    if (!size_bytes) {
-      continue;
-    }
-    uint64_t key = MakeReadbackResolveKey(base_bytes, size_bytes);
-    ReadbackStagingSlot* slot = AcquireReadbackStagingSlot(key, size_bytes);
+    ReadbackStagingSlot* slot = FindReadbackStagingSlot(staging.key);
     if (slot == nullptr) {
       continue;
     }
-    InsertDebugMarker("Memexport Readback (staging): 0x%08X, %u bytes",
-                      base_bytes, size_bytes);
-    deferred_command_list_.D3DCopyBufferRegion(
-        slot->buffer.resource.Get(), 0, device_buffer, base_bytes, size_bytes);
-    // Its buffer now holds the newer output, so keep one entry, at the back -
-    // copy out order is what decides overlapping ranges.
-    std::erase_if(memexport_staged_, [key](const MemexportStagedRange& staged) {
-      return staged.key == key;
-    });
-    memexport_staged_.push_back({key, base_bytes, size_bytes, 0});
-    // The fence and coherency waits are driven by the page marks. Staged output
-    // is awaited from either stage, as only a wait copies it before frame end.
-    MarkMemexportPagesWritten(base_bytes, size_bytes,
-                              IsMemexportAwaited(true, true));
+    shared_memory_->UseAsCopySource();
+    SubmitBarriers();
+    deferred_command_list_.D3DCopyBufferRegion(slot->buffer.resource.Get(), 0,
+                                               device_buffer, staging.address,
+                                               staging.length);
   }
+}
+
+// Records copies of this draw's export output into the output half of its
+// staging slots. The copy out waits and is deferred to
+// FlushMemexportStagingReadback, where one wait covers every producer since the
+// last one.
+void D3D12CommandProcessor::StageMemexportReadback() {
+  ID3D12Resource* device_buffer = shared_memory_->GetBuffer();
+  for (const MemexportDrawStaging& staging : memexport_draw_staging_) {
+    ReadbackStagingSlot* slot = FindReadbackStagingSlot(staging.key);
+    if (slot == nullptr) {
+      continue;
+    }
+    shared_memory_->UseAsCopySource();
+    SubmitBarriers();
+    InsertDebugMarker("Memexport Readback (staging): 0x%08X, %u bytes",
+                      staging.address, staging.length);
+    deferred_command_list_.D3DCopyBufferRegion(slot->buffer.resource.Get(),
+                                               staging.length, device_buffer,
+                                               staging.address, staging.length);
+  }
+  FinishMemexportDrawStaging();
 }
 
 void D3D12CommandProcessor::FlushMemexportStagingReadback() {
@@ -3402,8 +3200,9 @@ void D3D12CommandProcessor::FlushMemexportStagingReadback() {
     if (!length) {
       continue;
     }
-    ReadbackStagingToGuestRam(slot->buffer, staged.offset, staged.address,
-                              length);
+    ReadbackChangedStagingToGuestRam(slot->buffer, staged.offset,
+                                     staged.offset + staged.snapshot_size,
+                                     staged.address, length);
   }
   memexport_staged_.clear();
 }
@@ -3503,7 +3302,6 @@ bool D3D12CommandProcessor::IssueCopy() {
 bool D3D12CommandProcessor::DownscaleScaledResolve(
     uint32_t written_address, const ScaledResolveReadbackInfo& scaled_info) {
   uint32_t pixel_size_log2 = scaled_info.pixel_size_log2;
-  uint32_t tile_count = scaled_info.tile_count;
   uint32_t readback_length = scaled_info.readback_length;
   uint32_t scale_x = scaled_info.scale_x;
   uint32_t scale_y = scaled_info.scale_y;
@@ -3607,7 +3405,7 @@ bool D3D12CommandProcessor::DownscaleScaledResolve(
   constants.scale_x = scale_x;
   constants.scale_y = scale_y;
   constants.pixel_size_log2 = pixel_size_log2;
-  constants.tile_count = tile_count;
+  constants.chunk_count = readback_length >> 10;
   // The source SRV is already created at source_offset, so the shader reads
   // from the start of the bound range.
   constants.source_offset_bytes = 0;
@@ -3628,8 +3426,10 @@ bool D3D12CommandProcessor::DownscaleScaledResolve(
       UINT(ResolveDownscaleRootParameter::kDestination),
       downscale_descriptors[1].second);
 
-  // Dispatch compute shader - one thread group per 32x32 tile
-  deferred_command_list_.D3DDispatch(tile_count, 1, 1);
+  uint32_t group_count_x, group_count_y;
+  GetResolveDownscaleGroupCounts(constants.chunk_count, group_count_x,
+                                 group_count_y);
+  deferred_command_list_.D3DDispatch(group_count_x, group_count_y, 1);
 
   PushUAVBarrier(resolve_downscale_buffer_.Get());
   PushTransitionBarrier(resolve_downscale_buffer_.Get(),
@@ -3898,18 +3698,21 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
     frame_open_ = true;
 
     // Log guest ZPD report stats every 100 frames.
-    if (GetZPDMode() != ZPDMode::kFake && cvars::occlusion_query_log &&
+    if (zpd_mode_ != ZPDMode::kFake && cvars::occlusion_query_log &&
         host_query_pool_ && host_query_pool_->capacity() &&
         frame_current_ - zpd_stats_.last_log_frame >= 100) {
       XELOGI(
           "Occlusion Query Stats (last 100 frames): "
           "ReportsQueued={}, ReportsRetired={}, SegBegun={}, SegEnded={}, "
           "PoolExhausted={}, Failed={}, SpeculativeCorrections={}, "
-          "RetiresAbandoned={}",
+          "RetiresAbandoned={}, StrictWaitsDelaying={}, "
+          "StrictWaitsDelayingMs={:.1f}",
           zpd_stats_.reports_queued, zpd_stats_.reports_retired,
           zpd_stats_.segments_begun, zpd_stats_.segments_ended,
           zpd_stats_.pool_exhausted, zpd_stats_.failed,
-          zpd_stats_.speculative_corrections, zpd_stats_.retires_abandoned);
+          zpd_stats_.speculative_corrections, zpd_stats_.retires_abandoned,
+          zpd_stats_.strict_waits_delaying,
+          zpd_stats_.strict_waits_delaying_us / 1000.0);
 
       zpd_stats_.Reset(frame_current_);
     }
@@ -4027,7 +3830,7 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
     command_allocator->Reset();
     command_list_->Reset(command_allocator, nullptr);
     deferred_command_list_.Execute(command_list_, command_list_1_,
-                                   command_list_2_, command_list_9_);
+                                   command_list_9_);
     command_list_->Close();
     ID3D12CommandList* execute_command_lists[] = {command_list_};
     direct_queue->ExecuteCommandLists(1, execute_command_lists);
@@ -4398,6 +4201,17 @@ bool D3D12CommandProcessor::UpdateBindingsMesa(
       }
     }
   }
+  // 7e3 is float16 on the host, which doesn't convert to 7e3 before blending.
+  if (!edram_fsi) {
+    for (uint32_t i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
+      if (regs.Get<reg::RB_COLOR_INFO>(
+                  reg::RB_COLOR_INFO::rt_register_indices[i])
+              .color_format ==
+          xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT) {
+        flags |= SpirvShaderTranslator::kSysFlag_ConvertColor0To7e3 << i;
+      }
+    }
+  }
   sc.flags = flags;
 
   // Vertex index. The shader endian-swaps SV_VertexID and adds the base index.
@@ -4422,6 +4236,15 @@ bool D3D12CommandProcessor::UpdateBindingsMesa(
     sc.ndc_offset[i] = viewport_info.ndc_offset[i];
   }
 
+  sc.guard_band_clip_adj[0] =
+      regs.Get<float>(XE_GPU_REG_PA_CL_GB_HORZ_CLIP_ADJ);
+  sc.guard_band_clip_adj[1] =
+      regs.Get<float>(XE_GPU_REG_PA_CL_GB_VERT_CLIP_ADJ);
+  sc.guard_band_discard_adj[0] =
+      regs.Get<float>(XE_GPU_REG_PA_CL_GB_HORZ_DISC_ADJ);
+  sc.guard_band_discard_adj[1] =
+      regs.Get<float>(XE_GPU_REG_PA_CL_GB_VERT_DISC_ADJ);
+
   // User clip planes.
   auto pa_cl_clip_cntl = regs.Get<reg::PA_CL_CLIP_CNTL>();
   if (!pa_cl_clip_cntl.clip_disable && pa_cl_clip_cntl.ucp_ena) {
@@ -4439,7 +4262,8 @@ bool D3D12CommandProcessor::UpdateBindingsMesa(
     }
   }
 
-  // Tessellation constants, read by the domain shader on tessellated draws.
+  // Tessellation constants, read by the domain shader on tessellated draws, and
+  // the vertex index clamp.
   sc.tessellation_factor_range[0] =
       regs.Get<float>(XE_GPU_REG_VGT_HOS_MIN_TESS_LEVEL) + 1.0f;
   sc.tessellation_factor_range[1] =
@@ -4447,8 +4271,8 @@ bool D3D12CommandProcessor::UpdateBindingsMesa(
   sc.tessellation_vertex_index_endian =
       uint32_t(primitive_processing_result.host_shader_index_endian);
   sc.tessellation_vertex_index_offset = regs[XE_GPU_REG_VGT_INDX_OFFSET];
-  sc.tessellation_vertex_index_min_max[0] = regs[XE_GPU_REG_VGT_MIN_VTX_INDX];
-  sc.tessellation_vertex_index_min_max[1] = regs[XE_GPU_REG_VGT_MAX_VTX_INDX];
+  sc.vertex_index_min_max[0] = regs.Get<reg::VGT_MIN_VTX_INDX>().min_indx;
+  sc.vertex_index_min_max[1] = regs.Get<reg::VGT_MAX_VTX_INDX>().max_indx;
 
   // Window offset carried in the EDRAM bases.
   if (window_offset_tiles) {
@@ -4494,6 +4318,7 @@ bool D3D12CommandProcessor::UpdateBindingsMesa(
     int32_t color_exp_bias = color_info.color_exp_bias;
     float color_exp_bias_scale = xe::memory::Reinterpret<float>(
         int32_t(0x3F800000 + (color_exp_bias << 23)));
+    float color_alpha_exp_bias_scale = color_exp_bias_scale;
     if ((color_info.color_format == xenos::ColorRenderTargetFormat::k_16_16 ||
          color_info.color_format ==
              xenos::ColorRenderTargetFormat::k_16_16_16_16) &&
@@ -4504,9 +4329,27 @@ bool D3D12CommandProcessor::UpdateBindingsMesa(
       // blending correctness, but getting the full range apart from -32,
       // which SNORM folds into -32767/1024. In the FSI path the EDRAM store
       // handles the format, so the scale must not be applied.
-      color_exp_bias_scale *= 1024.0f / 32767.0f;
+      bool color_remapped, alpha_remapped;
+      draw_util::GetFixed16RemappedOutputs(
+          regs.Get<reg::RB_BLENDCONTROL>(
+              reg::RB_BLENDCONTROL::rt_register_indices[i]),
+          color_info.color_format ==
+              xenos::ColorRenderTargetFormat::k_16_16_16_16,
+          (normalized_color_mask >> (4 * i + 3)) & 1, color_remapped,
+          alpha_remapped);
+      if (color_remapped) {
+        color_exp_bias_scale *= 1024.0f / 32767.0f;
+      }
+      if (alpha_remapped) {
+        color_alpha_exp_bias_scale *= 1024.0f / 32767.0f;
+      }
     }
     sc.color_exp_bias[i] = color_exp_bias_scale;
+    sc.color_alpha_exp_bias[i] = color_alpha_exp_bias_scale;
+    sc.color_unorm_max[i] =
+        edram_fsi
+            ? 0
+            : SpirvShaderTranslator::GetColorUnormMax(color_info.color_format);
   }
 
   // Host depth polygon offset (applied in the pixel shader when depth is not
@@ -4577,6 +4420,9 @@ bool D3D12CommandProcessor::UpdateBindingsMesa(
     if (active_query_is_rov_ && active_query_index_ != UINT32_MAX &&
         host_query_pool_->counter_initialized()) {
       zpd_fsi_counter_index = active_query_index_;
+      if (active_segment_.viz.generation != kInvalidVIZGeneration) {
+        zpd_fsi_counter_index |= XenosZPDReport::kCounterIndexFirstCopyOnly;
+      }
     }
     bool fsi_dirty = false;
     WriteFragmentShaderInterlockSystemConstants(
@@ -5010,10 +4856,7 @@ void D3D12CommandProcessor::EnsureQueryResources() {
                   render_target_cache_->GetPath() ==
                       RenderTargetCache::Path::kPixelShaderInterlock;
   zpd_rov_path_ = rov_path;
-  // The counter clear uses WriteBufferImmediate, so only initialize when
-  // CommandList2 is available.
-  bool can_initialize_counter =
-      (rov_path || zpd_hybrid_supported_) && command_list_2_;
+  bool can_initialize_counter = rov_path || zpd_hybrid_supported_;
 
   ID3D12Resource* counter_buffer = nullptr;
   uint32_t counter_capacity = 0;
@@ -5039,15 +4882,9 @@ void D3D12CommandProcessor::EnsureQueryResources() {
         ui::d3d12::D3D12DescriptorHeapPool::kHeapIndexInvalid;
   }
   if (zpd_rov_path_ && !IsQueryPoolReady()) {
-    if (!command_list_2_) {
-      XELOGW(
-          "ZPD/D3D12: Counter unavailable because CommandList2 is not "
-          "available; keeping counter index sentinel active");
-    } else {
-      XELOGW(
-          "ZPD/D3D12: Counter resources unavailable; keeping counter index "
-          "sentinel active");
-    }
+    XELOGW(
+        "ZPD/D3D12: Counter resources unavailable; keeping counter index "
+        "sentinel active");
   }
 }
 
@@ -5165,7 +5002,8 @@ bool D3D12CommandProcessor::CloseQuery(ReportHandle report_handle,
       }
       SubmitBarriers();
       if (active_query_is_rov_) {
-        // The ZPass lane of the counter slot, written by pixel shader atomics.
+        // The ZPass lane of the slot's first copy, which pixel shaders add to
+        // alone in VIZ segments.
         // The transition out of UNORDERED_ACCESS also orders the copy after
         // them. Only the low dword is written. The high one reads zero from
         // the buffer's zeroed creation, or from an earlier full resolve.

@@ -122,6 +122,10 @@ def f2w(value):
     return struct.unpack('>I', struct.pack('>f', value))[0]
 
 
+def w2f(word):
+    return struct.unpack('>f', struct.pack('>I', word))[0]
+
+
 # Suite.
 
 # Memory export formats: (ColorFormat, SurfaceNumberFormat, bytes).
@@ -132,7 +136,8 @@ class Test:
     def __init__(self, name, shader, constants, elements, export,
                  fetch_constants, stream=None, pixel_shader=None,
                  program_cntl=None, registers=(), draw=None, resolve=None,
-                 passes=(), after_passes=()):
+                 passes=(), after_passes=(), resolve_to=None, clear=None,
+                 set_constants=()):
         self.name = name
         self.shader = shader
         self.constants = constants  # first vec4 index -> words
@@ -161,6 +166,16 @@ class Test:
         # the test's, then `after_passes` registers for the test's draw.
         self.passes = passes
         self.after_passes = after_passes
+        # The suite texture the Resolve writes instead of the test's output,
+        # so later tests sample what it wrote there.
+        self.resolve_to = resolve_to
+        # A clearing Resolve (resolve_registers with `clear`) before
+        # everything else, under `registers`, to where the test's own
+        # Resolve then writes.
+        self.clear = clear
+        # (pm4.CONSTANT_* bank, offset, words) SET_CONSTANTs after
+        # `registers`: bool and loop constants.
+        self.set_constants = set_constants
 
     @property
     def element_bytes(self):
@@ -217,13 +232,21 @@ class Suite:
     def test(self, name, shader, constants=None, elements=1,
              export=EXPORT_FLOAT4, fetch_constants=None, stream=None,
              pixel_shader=None, program_cntl=None, registers=(), draw=None,
-             resolve=None, passes=(), after_passes=()):
+             resolve=None, passes=(), after_passes=(), resolve_to=None,
+             clear=None, set_constants=()):
         if any(test.name == name for test in self.tests):
             raise ValueError(f'two tests named {name!r}')
+        if resolve_to is not None and (resolve is None or
+                                       resolve_to not in self.textures):
+            raise ValueError(f'{name}: resolve_to needs a resolve and an '
+                             'added texture')
+        if clear and (not resolve or clear['bytes'] > resolve['bytes']):
+            raise ValueError(
+                f'{name}: a clear needs a Resolve at least as big')
         self.tests.append(Test(name, shader, constants or {}, elements, export,
                                fetch_constants or {}, stream, pixel_shader,
                                program_cntl, registers, draw, resolve, passes,
-                               after_passes))
+                               after_passes, resolve_to, clear, set_constants))
 
     def add_texture(self, name, words):
         self.textures[name] = [w & 0xFFFFFFFF for w in words]
@@ -264,12 +287,13 @@ def fetch_inputs(vertex_dwords):
 
 
 def memexport_shader(vertex_dwords, body, exports, fetches=None,
-                     prologue=()):
+                     prologue=(), flow=None):
     """A vertex shader: fetch, `body` ALU instructions, then one export per
     entry of `exports`, a list of ALU instructions writing eM0 (each export
     gets its own eA at element vertex * len(exports) + i), and a culled
     position. `fetches` replaces the default fetch of the vertex, `prologue`
-    ALU instructions run before it. The tail is the one of Direct3D titles'
+    ALU instructions run before it, `flow` is called with the shader to add
+    control flow after `body`. The tail is the one of Direct3D titles'
     memexport shaders: two more exports that only write eA from constants,
     which keep the data exports from being overwritten by what follows, then
     the position, an unwritten interpolator allocation and an empty exece."""
@@ -284,6 +308,8 @@ def memexport_shader(vertex_dwords, body, exports, fetches=None,
     if first:
         first[0] = first[0].serialized()
         s.exec_(first)
+    if flow:
+        flow(s)
     emit_exports(s, exports, xenos.r(0, 'x'), not first)
     s.alloc(xenos.ALLOC_POSITION, 0)
     s.exec_([xenos.alu(vector_op=xenos.V_MAX,
@@ -371,11 +397,16 @@ def memexport_pixel_shader(body, exports, index):
     return s
 
 
-def interpolating_vertex_shader(vertex_dwords):
+def interpolating_vertex_shader(vertex_dwords, body=()):
     """Fetches the vertex into r1, r2, ... and exports oPos = r1 and
-    interpolator i = r2 + i, shaped like gpr_dummy_vertex_shader."""
+    interpolator i = r2 + i, shaped like gpr_dummy_vertex_shader. `body` ALU
+    instructions run between the fetch and the exports."""
     s = xenos.Shader()
     s.exec_(fetch_inputs(vertex_dwords))
+    first = list(body)
+    if first:
+        first[0] = first[0].serialized()
+        s.exec_(first)
     s.alloc(xenos.ALLOC_INTERPOLATORS, 0)
     s.exec_([xenos.alu(vector_op=xenos.V_MAX, vector_dest=i, vector_mask=0xF,
                        export=True, src1=xenos.r(INPUT_REGISTER + 1 + i),
@@ -452,11 +483,17 @@ DIMENSION_2D = 1 << 9  # in dword 5
 def texture_constant(fmt, width, height=1, sign=0, num_format=0,
                      endian=pm4.ENDIAN_8IN32, filters=(0, 0, 0), clamp=2,
                      border_color=0, swizzle=SWIZZLE_XYZW, exp_adjust=0,
-                     pitch=None):
+                     pitch=None, aniso=0, mips=(0, 0), lod_bias=0,
+                     grad_exp_adjust=(0, 0), tri_clamp=0, aniso_bias=0,
+                     packed_mips=False, aniso_walk=(0, 0)):
     """A 2D texture fetch constant (xenos.h xe_gpu_texture_fetch_t) for a
     linear texture, the base address left to the test's texture: `sign` for
     every component, `filters` (mag, min, mip), `clamp` one ClampMode or
-    (x, y, z), `pitch` in texels, by default `width` rounded up to 32."""
+    (x, y, z), `pitch` in texels, by default `width` rounded up to 32. A
+    texture with mips gives the (min, max) levels; its mip address is left
+    to the test's mip texture (see emit_texture_fetch_constants). `lod_bias`
+    is in 1/32ths, `grad_exp_adjust` the (horizontal, vertical) gradient
+    exponent biases and `aniso_walk` the (mag, min) aniso walk bits."""
     clamp = clamp if isinstance(clamp, tuple) else (clamp,) * 3
     pitch = (pitch or max(width, 32) + 31) // 32
     return [2 | ((sign * 0x55) << 2) | (clamp[0] << 10) | (clamp[1] << 13) |
@@ -464,9 +501,14 @@ def texture_constant(fmt, width, height=1, sign=0, num_format=0,
             fmt | (endian << 6),
             (width - 1) | ((height - 1) << 13),
             num_format | (swizzle << 1) | ((exp_adjust & 0x3F) << 13) |
-            (filters[0] << 19) | (filters[1] << 21) | (filters[2] << 23),
-            0,
-            border_color | DIMENSION_2D]
+            (filters[0] << 19) | (filters[1] << 21) | (filters[2] << 23) |
+            (aniso << 25),
+            (mips[0] << 2) | (mips[1] << 6) | (aniso_walk[0] << 10) |
+            (aniso_walk[1] << 11) | ((lod_bias & 0x3FF) << 12) |
+            ((grad_exp_adjust[0] & 0x1F) << 22) |
+            ((grad_exp_adjust[1] & 0x1F) << 27),
+            border_color | (tri_clamp << 3) | ((aniso_bias & 0xF) << 5) |
+            DIMENSION_2D | (int(packed_mips) << 11)]
 
 
 def texture_words(*rows, swap=False):
@@ -630,17 +672,25 @@ def emit_draw(s, count, primitive=pm4.PRIM_POINT_LIST, first=0):
 
 
 def resolve_registers(width, height, dest_format, bpp, number=0, endian=2,
-                      command=1, sample_select=0, exp_bias=0, source=0):
+                      command=1, sample_select=0, exp_bias=0, source=0,
+                      clear=None, clear_enable=3):
     """A Resolve of the `width` x `height` rectangle at the origin to a tiled
     texture of the same size at the test's output, as Direct3D computes the
     registers: RB_COPY_CONTROL (command 1 convert, 0 raw), RB_COPY_DEST_PITCH,
-    RB_COPY_DEST_INFO and COHER_SIZE_HOST."""
-    return {'control': (command << 20) | (sample_select << 4) | source,
-            'pitch': width | (height << 16),
-            'info': (endian | (dest_format << 7) | (number << 13) |
-                     ((exp_bias & 0x3F) << 16)),
-            'coherency': (height * width * bpp + 0x1FFF) & ~0xFFF,
-            'bytes': width * height * bpp}
+    RB_COPY_DEST_INFO and COHER_SIZE_HOST. With `clear`, (depth and stencil
+    word, color word), it also clears what `clear_enable` says (1 color, 2
+    depth), and RB_HIZ_CLEAR with the depth's top 11 bits."""
+    resolve = {'control': ((command << 20) | (sample_select << 4) | source |
+                           (clear_enable << 8 if clear is not None else 0)),
+               'pitch': width | (height << 16),
+               'info': (endian | (dest_format << 7) | (number << 13) |
+                        ((exp_bias & 0x3F) << 16)),
+               'coherency': (height * width * bpp + 0x1FFF) & ~0xFFF,
+               'bytes': width * height * bpp}
+    if clear is not None:
+        depth, color = clear
+        resolve['clear'] = [depth >> 21, depth, color, 0]
+    return resolve
 
 
 def emit_resolve(s, resolve, dest, vertices):
@@ -648,16 +698,20 @@ def emit_resolve(s, resolve, dest, vertices):
     vertex shader drawing the rectangle list at block offset `vertices` (3 x 2
     floats) in copy mode, then the coherency wait for the destination at block
     offset `dest` (4 KiB aligned). The draw isn't predicated: Direct3D's is,
-    on bin select state gpugen never sets."""
-    s.words.append(pm4.type0(pm4.register('RB_COPY_CONTROL'), 4))
+    on bin select state gpugen never sets. A clearing one writes the clear
+    registers after the copy registers and tests depth and stencil ALWAYS
+    with writes."""
+    clears = resolve.get('clear', [])
+    s.words.append(pm4.type0(pm4.register('RB_COPY_CONTROL'),
+                             4 + len(clears)))
     s.words.append(resolve['control'])
     s.relocations.append((len(s.words), 0))
-    s.words += [dest, resolve['pitch'], resolve['info']]
+    s.words += [dest, resolve['pitch'], resolve['info']] + clears
     s.packet3(pm4.INVALIDATE_STATE, [0x100])
     s.im_load_immediate(pm4.VERTEX, resolve_vertex_shader().words())
     s.reg('SQ_PROGRAM_CNTL', 0x00010002, 0)
     s.reg('RB_MODECONTROL', 6)
-    s.reg('RB_DEPTHCONTROL', 0)
+    s.reg('RB_DEPTHCONTROL', 0x8777 if clears else 0)
     s.reg('WAIT_UNTIL', 0x00020000)
     s.reg('RB_HIZCONTROL', 0)
     s.reg('VGT_MAX_VTX_INDX', 0xFFFF, 0, 0)
@@ -704,6 +758,13 @@ def build_stream(suite, layout):
     for test in suite.tests:
         # Don't load over a shader a draw may still run.
         s.reg('WAIT_UNTIL', 0x00020000)
+        output = layout['outputs'][test.name]
+        dest = (layout['textures'][test.resolve_to] if test.resolve_to
+                else output)
+        if test.clear:
+            for register, values in test.registers:
+                s.reg(register, *values)
+            emit_resolve(s, test.clear, dest, layout['input'])
         s.packet3(pm4.INVALIDATE_STATE, [0x300])
         s.im_load_immediate(pm4.VERTEX, test.shader.words())
         s.im_load_immediate(pm4.PIXEL, test.pixel_shader.words()
@@ -711,7 +772,8 @@ def build_stream(suite, layout):
         emit_draw_state(s, test.program_cntl or suite.program_cntl)
         for register, values in test.registers:
             s.reg(register, *values)
-        output = layout['outputs'][test.name]
+        for kind, offset, values in test.set_constants:
+            s.set_constant(kind, offset, values)
         count = suite.slots * test.elements
         bank = 256 if test.pixel_shader else 0
         constants = {bank + C_EA: [0, f2w(float(test.elements)), 0, 0],
@@ -751,18 +813,36 @@ def build_stream(suite, layout):
         emit_texture_fetch_constants(s, test.fetch_constants, layout)
         emit_draw(s, vertices, primitive, first)
         if test.resolve:
-            emit_resolve(s, test.resolve, output, layout['input'])
+            emit_resolve(s, test.resolve, dest, layout['input'])
         emit_fence(s)
     return s
 
 
 def emit_texture_fetch_constants(s, fetch_constants, layout):
     """{slot: (6 words, texture name or None)}, with the texture's block
-    offset added to the base address."""
+    offset added to the base address. Instead of a texture name,
+    ('texture', test name) bases a texture fetch constant on an earlier
+    test's output, ('vertex', test name) the vertex fetch constant in the
+    slot's first two words (address in word 0) and (base texture, mips
+    texture) a texture with its mip levels at the mip address."""
     for slot, (words, texture) in sorted(fetch_constants.items()):
         pad_to(s, 2, 1)
         s.words.append(pm4.type0(FETCH_CONSTANTS + 6 * slot, 6))
-        if texture is not None:
+        if isinstance(texture, tuple) and texture[0] not in ('texture',
+                                                              'vertex'):
+            base, mips = texture
+            words = list(words)
+            s.relocations.append((len(s.words) + 1, 0))
+            words[1] += layout['textures'][base]
+            s.relocations.append((len(s.words) + 5, 0))
+            words[5] += layout['textures'][mips]
+        elif isinstance(texture, tuple):
+            kind, name = texture
+            word = 0 if kind == 'vertex' else 1
+            s.relocations.append((len(s.words) + word, 0))
+            words = list(words)
+            words[word] += layout['outputs'][name]
+        elif texture is not None:
             s.relocations.append((len(s.words) + 1, 0))
             words = list(words)
             words[1] += layout['textures'][texture]

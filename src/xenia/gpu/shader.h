@@ -728,6 +728,9 @@ class Shader {
     struct Attribute {
       // Fetch instruction with all parameters.
       ParsedVertexFetchInstruction fetch_instr;
+      // Whether the element is fetched with the index a vertex shader starts
+      // with in r0.x - read from r0.x before anything may have written it.
+      bool fetched_with_initial_r0_x = false;
     };
 
     // Index within the vertex binding listing.
@@ -963,8 +966,9 @@ class Shader {
   }
   // Whether the result of the vector or the scalar operation of the ALU
   // instruction at the address may reach a vertex fetch index, the address
-  // register, a memory export or a floor, trunc or frc operand, where rounding
-  // it differently may change the outcome by a whole unit. Vertex shaders only.
+  // register, a memory export, a floor, trunc or frc operand, or the position's
+  // Z or W, where rounding it differently may change the outcome by a whole
+  // unit or clip a whole primitive. Vertex shaders only.
   bool IsAluVectorResultRoundingSensitive(uint32_t address) const {
     return address < alu_rounding_sensitive_results_.size() &&
            (alu_rounding_sensitive_results_[address] & 0b01);
@@ -1091,11 +1095,6 @@ class Shader {
         expected, new_index, std::memory_order_relaxed);
   }
 
-  // Whether a draw has used this vertex shader, or the storage warm-up builds a
-  // pipeline with it.
-  bool is_drawn() const { return is_drawn_; }
-  void set_drawn() { is_drawn_ = true; }
-
   // Dumps the shader's microcode binary and, if analyzed, disassembly, to files
   // in the given directory based on ucode hash. Returns the name of the written
   // file. Can be called at any time, doesn't require the shader to be
@@ -1147,6 +1146,15 @@ class Shader {
   uint32_t writes_point_size_edge_flag_kill_vertex_ = 0;
   uint32_t writes_color_targets_ = 0b0000;
   bool uses_register_dynamic_addressing_ = false;
+  // During the analysis, whether r0.x may have been written by an instruction
+  // executed before the current one. Unknown with jumps back or calls.
+  bool r0_x_may_be_written_ = false;
+  // The last vfetch_full, whose address vfetch_mini reuses: whether it read
+  // the initial r0.x and isn't predicated, its exec's control flow instruction,
+  // and whether that exec is unconditional.
+  bool vfetch_full_fetched_with_initial_r0_x_ = false;
+  uint32_t vfetch_full_exec_cf_index_ = 0;
+  bool vfetch_full_exec_is_unconditional_ = false;
   bool kills_pixels_ = false;
   bool uses_texture_fetch_instruction_results_ = false;
   bool writes_depth_ = false;
@@ -1169,8 +1177,6 @@ class Shader {
 
   std::atomic<uint32_t> ucode_storage_index_{UINT32_MAX};
 
-  bool is_drawn_ = false;
-
  private:
   void GatherExecInformation(
       const ParsedExecInstruction& instr,
@@ -1178,6 +1184,7 @@ class Shader {
       uint32_t& unique_texture_bindings, StringBuffer& ucode_disasm_buffer);
   void GatherVertexFetchInformation(
       const ucode::VertexFetchInstruction& op, uint32_t exec_cf_index,
+      bool exec_is_unconditional,
       ucode::VertexFetchInstruction& previous_vfetch_full,
       StringBuffer& ucode_disasm_buffer);
   void GatherTextureFetchInformation(const ucode::TextureFetchInstruction& op,

@@ -149,10 +149,14 @@ bool IsMemexportRange(uint32_t base_bytes, uint32_t size_bytes) const {
   return false;
 }
 
-bool VertexFetchInMemexportRange(const RegisterFile& regs,
-                                 const Shader& vertex_shader) const {
+// Whether f(address, length) returns true for any vertex fetch range the shader
+// reads. The address is masked to physical as the shader does, as the guest may
+// use a mirror window.
+template <typename F>
+bool AnyVertexFetchRange(const RegisterFile& regs, const Shader& shader,
+                         F&& f) const {
   const Shader::ConstantRegisterMap& constant_map =
-      vertex_shader.constant_register_map();
+      shader.constant_register_map();
   for (uint32_t i = 0; i < xe::countof(constant_map.vertex_fetch_bitmap); ++i) {
     uint32_t vfetch_bits = constant_map.vertex_fetch_bitmap[i];
     uint32_t j;
@@ -163,13 +167,26 @@ bool VertexFetchInMemexportRange(const RegisterFile& regs,
       if (vfetch_constant.type != xenos::FetchConstantType::kVertex) {
         continue;
       }
-      if (IsMemexportRange(vfetch_constant.address << 2,
-                           vfetch_constant.size << 2)) {
+      if (f(xenos::CpuToGpu(vfetch_constant.address << 2),
+            uint32_t(vfetch_constant.size << 2))) {
         return true;
       }
     }
   }
   return false;
+}
+
+// Whether either shader fetches vertices from memexport output. Pixel shaders
+// fetch vertices too.
+bool VertexFetchInMemexportRange(const RegisterFile& regs,
+                                 const Shader& vertex_shader,
+                                 const Shader* pixel_shader) const {
+  auto in_memexport_range = [this](uint32_t address, uint32_t length) {
+    return IsMemexportRange(address, length);
+  };
+  return AnyVertexFetchRange(regs, vertex_shader, in_memexport_range) ||
+         (pixel_shader &&
+          AnyVertexFetchRange(regs, *pixel_shader, in_memexport_range));
 }
 
 // Fills memexport_copy_runs_ with the parts of a range on pages memexport

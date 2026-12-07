@@ -67,20 +67,6 @@ class GameInfoDatabase {
     std::vector<PresenceMode> presence_modes;
   };
 
-  struct Query {
-    uint32_t id;
-    std::string name;
-    std::vector<uint32_t> input_parameters;
-    std::vector<uint32_t> filters;
-    std::vector<uint32_t> expected_return;
-  };
-
-  struct Filter {
-    uint32_t left_id;
-    uint32_t right_id;
-    std::string comparation_operator;
-  };
-
   struct Field {
     uint32_t property_id;
     uint32_t flags;
@@ -163,7 +149,21 @@ class GameInfoDatabase {
   std::vector<uint32_t> GetMatchmakingAttributes(const uint32_t id) const;
 
   // This is extracted from XLast.
-  Query GetQueryData(const uint32_t id) const;
+  std::optional<MatchmakingQuery> GetMatchmakingQuery(uint32_t id) const;
+  // The rich presence of presence mode |mode| as the title words it, in
+  // |language| or else English. Empty without one.
+  std::u16string GetRichPresenceFormat(uint32_t mode, XLanguage language) const;
+  // How value |value| of context |id| reads, the same way.
+  std::u16string GetContextValueString(uint32_t id, uint32_t value,
+                                       XLanguage language) const;
+  // What context or property |id| is called in English unless others are
+  // called the same, or else what its XLAST names it. Empty without either.
+  std::string GetAttributeName(uint32_t id) const;
+  // How value |value| of context |id| reads in English unless other values of
+  // it read the same. Empty otherwise.
+  std::string GetContextValueName(uint32_t id, uint32_t value) const;
+  // Whether any value of context |id| reads that way.
+  bool NamesContextValues(uint32_t id) const;
   std::vector<XLanguage> GetSupportedLanguages() const;
   ProductInformation GetProductInformation() const;
   PropertyBag GetMatchmakingCollection() const;
@@ -177,6 +177,8 @@ class GameInfoDatabase {
 
  private:
   void Init(const xam::SpaInfo* data);
+  // How every value of context |id| reads in English.
+  std::vector<std::string> GetContextValueNames(uint32_t id) const;
 
   bool is_valid_ = false;
   std::unique_ptr<xam::SpaInfo> spa_gamedata_;

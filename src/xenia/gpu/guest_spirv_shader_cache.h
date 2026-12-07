@@ -40,6 +40,9 @@ enum class PipelineGeometryShader : uint32_t {
   kQuadList,
   // Lines expanded to 1 guest pixel wide for resolution-scaled draws.
   kLineList,
+  // Only in geometry shader keys, chosen when the pipeline is created.
+  kTrianglePassThrough,
+  kLinePassThrough,
 };
 
 // Guest shader logic shared by the D3D12 (spirv_to_dxil) and Vulkan backends:
@@ -66,6 +69,24 @@ class GuestSpirvShaderCache {
     // subclass (not the shared base, so it can't be read through the base ref).
     virtual bool depth_float24_round() const = 0;
     virtual bool depth_float24_convert_in_pixel_shader() const = 0;
+
+    // Whether the host can clip the raw vertex shader position with clip
+    // distances and clamp the depth (see
+    // draw_util::IsZClippedWithClipDistances).
+    virtual bool raw_clipping_supported() const = 0;
+    // Whether the host has cull distances (see
+    // draw_util::IsDiscardBandCulledWithCullDistances).
+    virtual bool cull_distances_supported() const = 0;
+
+    // Whether render targets of the format are 16-bit fixed ones remapped to
+    // SNORM, and RT0's blending can take the source without the remap from a
+    // second output (dual-source blending).
+    virtual bool CanUndoFixed16RemapForBlending(
+        xenos::ColorRenderTargetFormat format) const = 0;
+
+    // The color render targets with a 2-bit alpha companion in the render
+    // pass of the last render target update.
+    virtual uint32_t alpha_7e3_companions() const { return 0; }
   };
 
   GuestSpirvShaderCache(Host& host, const RegisterFile& register_file,
@@ -98,20 +119,24 @@ class GuestSpirvShaderCache {
       uint32_t normalized_color_mask,
       bool apply_polygon_offset_in_shader) const;
 
-  // Built-in primitive-expansion geometry shader key (point/rect/quad). Derived
-  // from SPIR-V modifications. Each backend builds the SPIR-V and converts it
-  // to its own bytecode.
+  // Built-in geometry shader key, for primitive expansion and precise
+  // interpolation. Derived from SPIR-V modifications. Each backend builds the
+  // SPIR-V and converts it to its own bytecode.
   union GeometryShaderKey {
     uint32_t key;
     struct {
       PipelineGeometryShader type : 3;
       uint32_t interpolator_count : 5;
-      // Raw enabled count (0-6). Vulkan keys on this too but always builds 6.
+      // Enabled count (0-6).
       uint32_t user_clip_plane_count : 3;
       uint32_t user_clip_plane_cull : 1;
       uint32_t has_vertex_kill_and : 1;
       uint32_t has_point_size : 1;
       uint32_t has_point_coordinates : 1;
+      uint32_t z_clip_distances : 1;
+      uint32_t guard_band_clip_distances : 1;
+      uint32_t discard_band_cull_distances : 1;
+      uint32_t precise_interpolation : 1;
     };
     GeometryShaderKey() : key(0) { static_assert_size(*this, sizeof(key)); }
     struct Hasher {
@@ -126,18 +151,24 @@ class GuestSpirvShaderCache {
       return !(*this == other);
     }
   };
-  // Returns false (no geometry shader) for kNone and for the *AsTriangleStrip
-  // fallback host vertex shader types. Takes SPIR-V modification values.
-  static bool GetGeometryShaderKey(PipelineGeometryShader geometry_shader_type,
-                                   uint64_t vertex_shader_modification,
-                                   uint64_t pixel_shader_modification,
-                                   GeometryShaderKey& key_out);
+  // Returns false (no geometry shader) for kNone without precise interpolation
+  // and for the *AsTriangleStrip fallback host vertex shader types. lines is
+  // whether a draw that isn't tessellated is drawn as lines when
+  // geometry_shader_type is kNone. Takes SPIR-V modification values.
+  bool GetGeometryShaderKey(PipelineGeometryShader geometry_shader_type,
+                            bool lines, uint64_t vertex_shader_modification,
+                            uint64_t pixel_shader_modification,
+                            GeometryShaderKey& key_out) const;
   // Each backend selects the host tessellation vertex/hull shaders itself. That
   // selection references the generated vulkan_spirv blobs, whose generation
   // links xenia-gpu, and this base-library component cannot depend on xenia-gpu
   // without a dependency cycle.
 
  private:
+  // Whether a 2D fetch of the shader is from a 3D or a stacked texture, so the
+  // modification has to translate 2D fetches as 3D ones.
+  bool IsFetch2DFrom3D(const Shader& shader) const;
+
   Host& host_;
   const RegisterFile& register_file_;
   const RenderTargetCache& render_target_cache_;

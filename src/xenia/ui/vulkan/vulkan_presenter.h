@@ -539,6 +539,9 @@ class VulkanPresenter final : public Presenter {
   // DisconnectPaintingFromSurfaceFromUIThreadImpl) by the thread doing it, as
   // well as by presenter initialization and shutdown.
   PaintContext paint_context_;
+
+  // The overlay's rectangles, for painting.
+  std::vector<VkClearRect> overlay_rects_;
 };
 
 }  // namespace vulkan

@@ -193,10 +193,15 @@ class RenderTargetCache {
     return draw_resolution_scale_x() > 1 || draw_resolution_scale_y() > 1;
   }
 
-  // Whether surfaces with this pitch render native per the scale threshold.
-  // Compares the tile-aligned width, so it's a pure function of key fields.
+  // Whether surfaces with this pitch render native, per the scale threshold or
+  // because LearnNativePitchClass was called for it. A function of key fields
+  // that only changes when a class is learned.
   bool IsScaleNativeForPitch(uint32_t pitch_tiles_at_32bpp,
                              xenos::MsaaSamples msaa_samples) const;
+  // Renders surfaces with this pitch and MSAA mode at native resolution from
+  // now on, for passes whose output upscaling doesn't reproduce.
+  void LearnNativePitchClass(uint32_t pitch_tiles_at_32bpp,
+                             xenos::MsaaSamples msaa_samples);
   // Same for RB_SURFACE_INFO
   bool IsDrawScaleNative() const;
   // Scale of the current draw, the global scale or 1x1 under the threshold.
@@ -208,6 +213,12 @@ class RenderTargetCache {
   }
   uint32_t GetDrawScaleY() const {
     return IsDrawScaleNative() ? 1 : draw_resolution_scale_y();
+  }
+  // Whether the last updated draw's float24 depth buffer holds only the
+  // guest's precision where the draw tests it, so the draw must convert its
+  // depth to float24 in the pixel shader to compare equal to it.
+  bool IsDrawDepthFloat24Converted() const {
+    return last_update_depth_float24_converted_;
   }
 
   // Virtual (both the common code and the implementation may do something
@@ -244,14 +255,14 @@ class RenderTargetCache {
   // Why a draw has to wait for its real pipeline rather than use an async
   // stand-in (a placeholder, or skipping the draw), or nullptr if a stand-in is
   // fine. A stand-in only suits a pass redrawn every frame. The draw waits for
-  // a new vertex shader drawing to a render target not drawn recently (maybe a
-  // one-off render to a texture), a small render target (generated data) or
-  // pixel shader memexport, whose output isn't redone. A new vertex shader with
-  // memexport waits too, as its output may be written only once. Nothing uses a
-  // stand-in while the storage warm-up runs or for shaders in
-  // async_shader_inline_hashes. Call once per draw, after Update.
+  // a render target not drawn recently (maybe a one-off render to a texture), a
+  // small render target (generated data) or pixel shader memexport, whose
+  // output isn't redone. Vertex shader memexport waits too, as its output may
+  // be written only once. Nothing uses a stand-in while the storage warm-up
+  // runs or for shaders in async_shader_inline_hashes. Call once per draw,
+  // after Update.
   const char* GetPipelineStandInWaitReason(uint64_t frame,
-                                           Shader& vertex_shader,
+                                           const Shader& vertex_shader,
                                            const Shader* pixel_shader,
                                            bool vertex_memexport_used,
                                            bool pixel_memexport_used,
@@ -323,7 +334,8 @@ class RenderTargetCache {
       // Ignoring the blending precision.
       uint32_t resource_format : xenos::kRenderTargetFormatBits;  // 26
       // 1 if this render target is kept at native guest resolution because of
-      // draw_resolution_scale_threshold. Native and scaled targets at the same
+      // draw_resolution_scale_threshold or a learned pitch class (see
+      // LearnNativePitchClass). Native and scaled targets at the same
       // base are distinct objects and ownership can be transferred. One bit is
       // enough. The only classes are the global scale and 1x1. Keys never
       // carry arbitrary scales.
@@ -667,6 +679,9 @@ class RenderTargetCache {
   // false).
   virtual bool IsHostDepthEncodingDifferent(
       xenos::DepthRenderTargetFormat format) const = 0;
+  // Whether draws can convert their depth to float24 in the pixel shader, as
+  // IsDrawDepthFloat24Converted requests.
+  virtual bool IsDepthFloat24ConversionSupported() const = 0;
 
   void ResetAccumulatedRenderTargets() {
     are_accumulated_render_targets_valid_ = false;
@@ -821,6 +836,10 @@ class RenderTargetCache {
     // empty too.
     RenderTargetKey host_depth_render_target_unorm24;
     RenderTargetKey host_depth_render_target_float24;
+    // Whether host_depth_render_target_float24 holds only the guest's
+    // precision here, loaded without host depth or written by draws
+    // converting to float24.
+    bool float24_guest_precision = false;
     OwnershipRange(uint32_t end_tiles, RenderTargetKey render_target,
                    RenderTargetKey host_depth_render_target_unorm24,
                    RenderTargetKey host_depth_render_target_float24)
@@ -866,7 +885,8 @@ class RenderTargetCache {
              host_depth_render_target_unorm24 ==
                  other_range.host_depth_render_target_unorm24 &&
              host_depth_render_target_float24 ==
-                 other_range.host_depth_render_target_float24;
+                 other_range.host_depth_render_target_float24 &&
+             float24_guest_precision == other_range.float24_guest_precision;
     }
   };
 
@@ -899,6 +919,16 @@ class RenderTargetCache {
   bool IsHostDepthCurrent(RenderTargetKey depth_target,
                           uint32_t start_tiles_base_relative,
                           uint32_t length_tiles) const;
+  // Whether every range in the extent has float24_guest_precision.
+  bool IsFloat24GuestPrecision(RenderTargetKey depth_target,
+                               uint32_t start_tiles_base_relative,
+                               uint32_t length_tiles) const;
+  // Sets float24_guest_precision in the extent, with a cutout only in the
+  // parts of ranges it covers entirely.
+  void SetFloat24GuestPrecision(RenderTargetKey depth_target,
+                                uint32_t start_tiles_base_relative,
+                                uint32_t length_tiles, bool value,
+                                const Transfer::Rectangle* cutout = nullptr);
   // Updates ownership_ranges_, adds the transfers needed for the ownership
   // change to transfers_append_out if it's not null. If keep_depth_bits is true
   // the existing depth bits target is preserved.
@@ -968,6 +998,9 @@ class RenderTargetCache {
   // transfers gathered outside a draw, like before a resolve clear.
   RenderTargetKey
       last_update_blend_reading_color_rts_[xenos::kMaxColorRenderTargets];
+  // Bit (pitch_tiles_at_32bpp * 3 + MSAA samples log2) of the pitch classes
+  // LearnNativePitchClass keeps native.
+  uint64_t native_pitch_classes_learned_[(256 * 3 + 63) / 64] = {};
   // Records the render target the last update draws into (the first bound
   // color one, else depth) as drawn in `frame` and returns whether it was also
   // drawn in one of the kDrawTargetRecurringFrames frames before. That tells a
@@ -987,6 +1020,8 @@ class RenderTargetCache {
   }
   // See TrackLastUpdateDrawTarget.
   RenderTargetKey last_update_draw_target_;
+  // See IsDrawDepthFloat24Converted.
+  bool last_update_depth_float24_converted_ = false;
   // The latest frame each render target was drawn in, and the one before it,
   // 0 for never.
   std::unordered_map<RenderTargetKey, std::pair<uint64_t, uint64_t>,

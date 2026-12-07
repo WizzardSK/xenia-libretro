@@ -6,6 +6,9 @@ Textures (64x32 float4, texel i = x + 64y): 'src'/'dst' channels in [0, 1],
 over the first 100 texels every pair of the edge values 0, 1, 0.5 and k/255
 in each channel, the rest random 24-bit fractions; 'src wide'/'dst wide' in
 [-4, 40) for the float formats.
+
+The 7e3 formats also blend 'src' over 'dst' LAYERS times in a row, which
+shows their 2-bit alpha being rounded after each blend.
 """
 
 import os
@@ -17,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gpugen  # noqa: E402
 import rb  # noqa: E402
 
-ZERO, ONE, SRC_ALPHA, INV_SRC_ALPHA = 0, 1, 6, 7
+ZERO, ONE, SRC_COLOR, INV_SRC_COLOR = 0, 1, 4, 5
+SRC_ALPHA, INV_SRC_ALPHA = 6, 7
 DST_COLOR, DST_ALPHA = 8, 10
 CONSTANT_COLOR, INV_CONSTANT_COLOR, SRC_ALPHA_SATURATE = 12, 13, 16
 ADD, SUBTRACT, MIN, MAX, REV_SUBTRACT = 0, 1, 2, 3, 4
@@ -40,6 +44,30 @@ MODES = [('alpha', blend(SRC_ALPHA, ADD, INV_SRC_ALPHA)),
          ('min', blend(ONE, MIN, ONE)), ('max', blend(ONE, MAX, ONE)),
          ('constant', blend(CONSTANT_COLOR, ADD, INV_CONSTANT_COLOR)),
          ('saturate', blend(SRC_ALPHA_SATURATE, ADD, ONE, (ONE, ADD, ONE)))]
+# Source factor blends on the 16-bit fixed formats with RB_COLOR_MASK.
+SOURCE_FACTOR_MODES = [
+    ('alpha rgb only', blend(SRC_ALPHA, ADD, INV_SRC_ALPHA), 0x7),
+    ('alpha add rgb only', blend(SRC_ALPHA, ADD, ONE), 0x7),
+    ('alpha separate', blend(SRC_ALPHA, ADD, INV_SRC_ALPHA,
+                             (ONE, ADD, INV_SRC_ALPHA)), 0xF),
+    ('source color', blend(SRC_COLOR, ADD, INV_SRC_COLOR), 0xF),
+]
+# Blends layered on the 7e3 formats, the alpha and the destination alpha as a
+# color factor.
+LAYERS = 8
+LAYERED_MODES = [
+    ('alpha', blend(SRC_ALPHA, ADD, INV_SRC_ALPHA)),
+    ('destination alpha', blend(DST_ALPHA, ADD, INV_SRC_ALPHA)),
+]
+# Destination factors on the source, which a host render target remapping
+# the format has to take without the remap.
+DESTINATION_FACTOR_MODES = [
+    ('destination alpha', blend(DST_ALPHA, ADD, SRC_ALPHA,
+                                (DST_ALPHA, ADD, ZERO)), 0xF),
+    ('destination color plus', blend(DST_COLOR, ADD, ONE), 0xF),
+    ('destination alpha rgb only', blend(DST_ALPHA, ADD, INV_SRC_ALPHA),
+     0x7),
+]
 # rb.FORMATS entries blending 'src' over 'dst', and the float ones blending
 # the wide textures.
 UNIT_FORMATS = ['8_8_8_8', '8_8_8_8_GAMMA', '2_10_10_10', '16_16_16_16',
@@ -90,3 +118,45 @@ def build(suite):
                         passes=[([('RB_BLENDCONTROL0', [NO_BLEND])],
                                  rb.fetch(dst))],
                         after_passes=[('RB_BLENDCONTROL0', [control])])
+    # Source factors on the 16-bit fixed formats, which a host render target
+    # may remap: the alpha not written, the alpha blended apart, color
+    # factors. Appended so the tests above keep their results.
+    for fname in ('16_16_16_16', '16_16'):
+        _, rt_format, _, dest_format, number = formats[fname]
+        state = rb.registers(rt_format) + [
+            ('RB_BLEND_RED', [f2w(v) for v in CONSTANT])]
+        resolve = gpugen.resolve_registers(
+            rb.WIDTH, rb.HEIGHT, dest_format, rb.TEXEL_BYTES[dest_format],
+            number)
+        for mode, control, mask in SOURCE_FACTOR_MODES:
+            rb.test(suite, f'{fname} {mode}', 'src', state, resolve,
+                    passes=[([('RB_BLENDCONTROL0', [NO_BLEND])],
+                             rb.fetch('dst'))],
+                    after_passes=[('RB_BLENDCONTROL0', [control]),
+                                  ('RB_COLOR_MASK', [mask])])
+    _, rt_format, _, dest_format, number = formats['16_16_16_16']
+    state = rb.registers(rt_format) + [
+        ('RB_BLEND_RED', [f2w(v) for v in CONSTANT])]
+    resolve = gpugen.resolve_registers(
+        rb.WIDTH, rb.HEIGHT, dest_format, rb.TEXEL_BYTES[dest_format], number)
+    for mode, control, mask in DESTINATION_FACTOR_MODES:
+        rb.test(suite, f'16_16_16_16 {mode}', 'src', state, resolve,
+                passes=[([('RB_BLENDCONTROL0', [NO_BLEND])],
+                         rb.fetch('dst'))],
+                after_passes=[('RB_BLENDCONTROL0', [control]),
+                              ('RB_COLOR_MASK', [mask])])
+    # Alpha blends one after another on the 7e3 formats, whose 2-bit alpha is
+    # rounded after each: 'dst' unblended, then 'src' LAYERS times.
+    for fname in ('2_10_10_10_FLOAT', '2_10_10_10_FLOAT_AS_16_16_16_16'):
+        _, rt_format, _, dest_format, number = formats[fname]
+        state = rb.registers(rt_format)
+        resolve = gpugen.resolve_registers(
+            rb.WIDTH, rb.HEIGHT, dest_format, rb.TEXEL_BYTES[dest_format],
+            number)
+        for mode, control in LAYERED_MODES:
+            layers = [([('RB_BLENDCONTROL0', [NO_BLEND])], rb.fetch('dst'))]
+            layers += [([('RB_BLENDCONTROL0', [control])],
+                        rb.fetch('src'))] * (LAYERS - 1)
+            rb.test(suite, f'{fname} {mode} x{LAYERS}', 'src', state, resolve,
+                    passes=layers,
+                    after_passes=[('RB_BLENDCONTROL0', [control])])

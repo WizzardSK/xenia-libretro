@@ -56,14 +56,36 @@ Suites:
   `.bin` files.
 - `vfetch`, `edges`, `mexport`: vertex fetch conversions and indexing, memory
   export formats and addressing.
+- `resolvefetch`: the next draw reading what a Resolve or a memory export
+  just wrote, by vertex and texture fetch.
 - `tfetch`, `tfetch_formats`, `tfilter`, `tfilter_probes`: texture fetch
   conversions, block formats, endianness, filtering and addressing.
+- `taniso`: anisotropic filtering with register gradients, its tap count and
+  placement and the fetch constant's aniso walk bits.
+- `tmips`, `texlod`, `texgrad`, `texaniso`: mip levels and their layout, the
+  LOD of register LODs and gradients and its precision, LOD biases and the
+  anisotropic LOD, from vertex shaders.
 - `getbcf`: getBCF in each clamp mode, filter, format and dimension, next to
   a tfetch of the border at the same coordinates.
 - `pixel`, `pixel_probes`, `snap`, `msaa`: pixel shader inputs (interpolation,
   PsParamGen), vertex snapping and multisample coverage.
+- `flow`, `psflow1`, `psflow2`: control flow and predication in vertex and
+  pixel shaders: setp ops, predicated ALU instructions and fetches, execs on
+  the predicate and bool constants, jumps, calls, loops and their breaks,
+  kills, and when control flow takes its copy of the predicate.
+- `psgrad`: pixel shader texture fetches with the computed LOD under
+  divergent control flow.
 - `rb`, `blend`, `depth`, `zdepth`, `alpha`, `msaarb`: render target formats,
   blending, depth formats and polygon offset, alpha test and alpha to mask,
   MSAA samples and resolves.
+- `zreload`: depth copied out through a color view and drawn back as color
+  at another EDRAM base, then tested against the same geometry, at 1x and
+  2x.
+- `volume2d`: a 3D and a stacked texture read by 2D and 3D fetches, with z
+  from the third source component, the 3D one also through a second swizzle
+  and after a Resolve rewrites part of it.
 - `blend_products`: blending on the fixed point formats one product at a time,
   each operand swept or held.
+- `clip`: near and far Z clipping across viewport Z ranges, both clip spaces,
+  the PA_CL_CLIP_CNTL bits, the PA_CL_VTE_CNTL formats and rectangle lists.
+  Guard band, discard band and user clip plane clipping.

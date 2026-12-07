@@ -10,6 +10,7 @@
 #include "xenia/kernel/xam/content_manager.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <span>
@@ -20,6 +21,7 @@
 #include "xenia/base/string.h"
 #include "xenia/emulator.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/xam/user_profile.h"
 #include "xenia/kernel/xam/xam_content_device.h"
 #include "xenia/kernel/xam/xam_state.h"
@@ -38,7 +40,7 @@ namespace xam {
 static const char* kGameContentHeaderDirName = "Headers";
 static const char* kSpaFilename = "spa.bin";
 
-static int content_device_id_ = 0;
+static std::atomic<int> content_device_id_ = 0;
 
 ContentPackage::ContentPackage(KernelState* kernel_state,
                                const std::string_view root_name,
@@ -74,8 +76,12 @@ ContentPackage::ContentPackage(KernelState* kernel_state,
       content_data_(data),
       license_(cvars::license_mask) {
   device_path_ = fmt::format("\\Device\\Content\\{0}\\", ++content_device_id_);
-  kernel_state_->file_system()->RegisterSymbolicLink(
-      root_name_ + ":", xe::utf8::join_guest_paths(device_path_, root_path));
+  root_target_ = xe::utf8::join_guest_paths(device_path_, root_path);
+}
+
+void ContentPackage::LinkRoot() {
+  linked_ = kernel_state_->file_system()->RegisterSymbolicLink(root_name_ + ":",
+                                                               root_target_);
 }
 
 void ContentPackage::MountHostPath(const std::filesystem::path& package_path,
@@ -110,7 +116,9 @@ void ContentPackage::MountContainer(
 
 ContentPackage::~ContentPackage() {
   auto fs = kernel_state_->file_system();
-  fs->UnregisterSymbolicLink(root_name_ + ":");
+  if (linked_) {
+    fs->UnregisterSymbolicLink(root_name_ + ":");
+  }
   fs->UnregisterDevice(device_path_);
 }
 
@@ -191,6 +199,11 @@ static X_RESULT CheckFileName(const std::string_view name) {
   return X_ERROR_SUCCESS;
 }
 
+bool ContentManager::IsValidPackageFileName(std::string_view name) {
+  return name == xe::string_util::trim(std::string(name)) &&
+         CheckFileName(name) == X_ERROR_SUCCESS;
+}
+
 // The name a package is stored under and the XUID it's stored for.
 static X_RESULT ResolveStoredPackageName(const uint64_t xuid,
                                          const XCONTENT_AGGREGATE_DATA& data,
@@ -224,9 +237,10 @@ static bool IsDiscContent(const XCONTENT_AGGREGATE_DATA& data) {
 // per release, named after it.
 static constexpr std::string_view kLibraryFileNamePrefix = "XLIB";
 
-static std::string LibraryFileName(const Emulator::LibraryTitle& title) {
-  return fmt::format("{}{:08X}{:08X}", kLibraryFileNamePrefix, title.title_id,
-                     title.version);
+std::string ContentManager::LibraryContentFileName(uint32_t title_id,
+                                                   uint32_t version) {
+  return fmt::format("{}{:08X}{:08X}", kLibraryFileNamePrefix, title_id,
+                     version);
 }
 
 static std::optional<Emulator::LibraryTitle> FindLibraryTitle(
@@ -248,8 +262,22 @@ static std::optional<Emulator::LibraryTitle> FindLibraryTitle(
   };
   const auto title_id = parse_hex(kLibraryFileNamePrefix.size());
   const auto version = parse_hex(kLibraryFileNamePrefix.size() + 8);
+  if (!title_id || !version) {
+    return std::nullopt;
+  }
+  // An indie game launched from outside the XNA title launcher's content.
+  if (const auto& game = emulator->indie_package();
+      game && game->title_id == *title_id && *version == 0) {
+    return Emulator::LibraryTitle{game->title_id,
+                                  0,
+                                  game->name,
+                                  game->package_path,
+                                  {},
+                                  {},
+                                  XContentType::kMarketplaceContent};
+  }
   const auto titles = emulator->LibraryTitles();
-  if (!title_id || !version || !titles) {
+  if (!titles) {
     return std::nullopt;
   }
   for (const auto& title : *titles) {
@@ -322,6 +350,18 @@ X_RESULT ContentManager::CheckPackageName(const uint64_t xuid,
                                           const XCONTENT_AGGREGATE_DATA& data) {
   std::filesystem::path path;
   return ResolvePackagePath(xuid, data, path);
+}
+
+X_RESULT ContentManager::ResolvePackageRelativePath(
+    const uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
+    std::string& relative_path) {
+  std::filesystem::path path;
+  if (const X_RESULT result = ResolvePackagePath(xuid, data, path)) {
+    return result;
+  }
+  relative_path = xe::path_to_utf8(path.lexically_relative(root_path_));
+  std::replace(relative_path.begin(), relative_path.end(), '/', '\\');
+  return X_ERROR_SUCCESS;
 }
 
 static std::filesystem::path PackageHeaderPath(
@@ -568,8 +608,6 @@ std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
     return nullptr;
   }
 
-  auto global_lock = global_critical_region_.Acquire();
-
   // A multi-disc title's update ships as one package holding a discNNN
   // directory per disc; mount the one this disc needs.
   const std::string root_path =
@@ -716,7 +754,7 @@ X_RESULT ContentManager::CreateContent(const std::string_view root_name,
                                        const XCONTENT_AGGREGATE_DATA& data) {
   auto global_lock = global_critical_region_.Acquire();
 
-  if (open_packages_.count(string_key_insensitive(root_name))) {
+  if (IsRootTaken(root_name)) {
     // Already content open with this root name.
     return X_ERROR_ALREADY_EXISTS;
   }
@@ -729,6 +767,7 @@ X_RESULT ContentManager::CreateContent(const std::string_view root_name,
   if (!package) {
     return X_ERROR_ACCESS_DENIED;
   }
+  package->LinkRoot();
 
   open_packages_.insert(
       {string_key_insensitive::create(root_name), package.release()});
@@ -743,13 +782,14 @@ X_RESULT ContentManager::OpenContent(const std::string_view root_name,
                                      const uint32_t disc_number) {
   auto global_lock = global_critical_region_.Acquire();
 
-  if (open_packages_.count(string_key_insensitive(root_name))) {
+  if (IsRootTaken(root_name)) {
     // Already content open with this root name.
     return X_ERROR_ALREADY_EXISTS;
   }
 
   std::unique_ptr<ContentPackage> package;
   if (IsDiscContent(data)) {
+    // Kept under the lock, which holds off closing the device it's read from.
     vfs::Entry* package_entry = ResolveDiscPackage(data);
     if (!package_entry) {
       return X_ERROR_FILE_NOT_FOUND;
@@ -766,23 +806,41 @@ X_RESULT ContentManager::OpenContent(const std::string_view root_name,
             ResolveReadPath(xuid, data, package_path, &library)) {
       return result;
     }
-    std::error_code ec;
-    if (!std::filesystem::exists(package_path, ec)) {
-      // Does not exist, must be created.
-      return X_ERROR_FILE_NOT_FOUND;
-    }
+    // The package can be on slow storage, so it's mounted on an I/O worker
+    // without the lock, the root and package claimed meanwhile.
+    opening_.emplace(string_key_insensitive::create(root_name), package_path);
+    global_lock.unlock();
+    X_RESULT result = X_ERROR_SUCCESS;
+    kernel_state_->RunBlockingIo(
+        [&]() {
+          std::error_code ec;
+          if (!std::filesystem::exists(package_path, ec)) {
+            // Does not exist, must be created.
+            result = X_ERROR_FILE_NOT_FOUND;
+            return;
+          }
 
-    // Open package.
-    package = ResolvePackage(root_name, xuid, data, disc_number);
-    if (!package) {
-      return X_ERROR_FILE_NOT_FOUND;
-    }
+          // Open package.
+          package = ResolvePackage(root_name, xuid, data, disc_number);
+          if (!package) {
+            result = X_ERROR_FILE_NOT_FOUND;
+            return;
+          }
 
-    // A game library release mounted from its own header has its license.
-    if (!library) {
-      package->LoadPackageLicenseMask(PackageHeaderPath(package_path));
+          // A game library release mounted from its own header has its
+          // license, and an extracted package has it in its header file.
+          if (!library || std::filesystem::is_directory(package_path, ec)) {
+            package->LoadPackageLicenseMask(PackageHeaderPath(package_path));
+          }
+        },
+        GuestScheduler::BlockingCallClass::kConcurrent);
+    global_lock.lock();
+    opening_.erase(string_key_insensitive(root_name));
+    if (result) {
+      return result;
     }
   }
+  package->LinkRoot();
 
   content_license = package->GetPackageLicense();
   if (static_cast<uint32_t>(cvars::license_mask) > 0) {
@@ -808,7 +866,7 @@ X_RESULT ContentManager::OpenContentFile(const std::string_view root_name,
                                          vfs::Entry* package_entry) {
   auto global_lock = global_critical_region_.Acquire();
 
-  if (open_packages_.count(string_key_insensitive(root_name))) {
+  if (IsRootTaken(root_name)) {
     return X_ERROR_ALREADY_EXISTS;
   }
 
@@ -817,6 +875,7 @@ X_RESULT ContentManager::OpenContentFile(const std::string_view root_name,
   if (!package->is_mounted()) {
     return X_ERROR_FILE_CORRUPT;
   }
+  package->LinkRoot();
 
   open_packages_.insert(
       {string_key_insensitive::create(root_name), package.release()});
@@ -887,7 +946,7 @@ X_RESULT ContentManager::GetContentThumbnail(
     return X_ERROR_SUCCESS;
   }
 
-  // A deleted package leaves its header behind.
+  // A package can be gone with its header still there.
   if (!std::filesystem::exists(package_path)) {
     return X_ERROR_PATH_NOT_FOUND;
   }
@@ -926,6 +985,7 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListLibraryContent()
   if (!titles) {
     return content;
   }
+  const auto indie_games_path = IndieGamesPath();
   for (const auto& title : *titles) {
     // A release without a name, like a loose executable, isn't listed.
     if (title.name.empty()) {
@@ -935,8 +995,18 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListLibraryContent()
     data.device_id = static_cast<uint32_t>(DummyDeviceId::HDD);
     data.content_type = LibraryContentType(title);
     data.set_display_name(xe::to_utf16(title.name));
-    data.set_file_name(LibraryFileName(title));
+    data.set_file_name(LibraryContentFileName(title.title_id, title.version));
     data.title_id = title.title_id;
+    // An indie game is the XNA title launcher's content, which the dashboard
+    // lists itself where indie games are installed.
+    if (title.content_type == XContentType::kMarketplaceContent) {
+      std::error_code ec;
+      if (std::filesystem::equivalent(title.path.parent_path(),
+                                      indie_games_path, ec)) {
+        continue;
+      }
+      data.title_id = kXN_2002;
+    }
     content.push_back(data);
   }
   return content;
@@ -948,6 +1018,23 @@ std::optional<std::filesystem::path> ContentManager::LibraryContentPath(
     return std::move(title->path);
   }
   return std::nullopt;
+}
+
+std::filesystem::path ContentManager::IndieGamesPath() const {
+  return ResolvePackageRoot(0, kXN_2002, XContentType::kMarketplaceContent);
+}
+
+std::filesystem::path ContentManager::IndieGamePackagePath(
+    std::string_view file_name) const {
+  XCONTENT_AGGREGATE_DATA data{};
+  data.device_id = static_cast<uint32_t>(DummyDeviceId::HDD);
+  data.content_type = XContentType::kMarketplaceContent;
+  data.title_id = kXN_2002;
+  data.set_file_name(file_name);
+  if (auto title = FindLibraryTitle(kernel_state_->emulator(), data)) {
+    return std::move(title->path);
+  }
+  return xe::filesystem::FindChildIgnoringCase(IndieGamesPath(), file_name);
 }
 
 X_RESULT ContentManager::ResolveReadPath(const uint64_t xuid,
@@ -1016,9 +1103,14 @@ X_RESULT ContentManager::GetContentMetadata(const uint64_t xuid,
   }
   if (title && (!header || !header->content_header.is_magic_valid())) {
     // A disc image or executable has only what the game library knows.
-    header = MakeContentHeader(LibraryContentType(*title), title->title_id,
-                               xe::to_utf16(title->name),
-                               xe::filesystem::ReadAllBytes(title->icon_path));
+    // An indie game is the XNA title launcher's content.
+    header = MakeContentHeader(
+        LibraryContentType(*title),
+        title->content_type == XContentType::kMarketplaceContent
+            ? kXN_2002
+            : title->title_id,
+        xe::to_utf16(title->name),
+        xe::filesystem::ReadAllBytes(title->icon_path));
   } else if (!header || !header->content_header.is_magic_valid()) {
     // A header file with only the package's content data gives its type,
     // title and name.
@@ -1205,11 +1297,21 @@ X_RESULT ContentManager::DeleteContent(const uint64_t xuid,
   if (IsContentOpen(package_path)) {
     return X_ERROR_SHARING_VIOLATION;
   }
-  if (std::filesystem::remove_all(package_path) > 0) {
-    return X_ERROR_SUCCESS;
-  } else {
+  // A host failure is reported, not thrown through the export.
+  std::error_code ec;
+  const auto removed = std::filesystem::remove_all(package_path, ec);
+  if (ec) {
+    XELOGE("{}: Cannot delete {}: {}", __func__,
+           xe::strip_pii(xe::path_to_utf8(package_path)), ec.message());
+    return X_ERROR_ACCESS_DENIED;
+  }
+  if (!removed) {
     return X_ERROR_PATH_NOT_FOUND;
   }
+  // A header left behind would list again for a package copied in under the
+  // same name.
+  std::filesystem::remove(PackageHeaderPath(package_path), ec);
+  return X_ERROR_SUCCESS;
 }
 
 std::filesystem::path ContentManager::ResolveGameUserContentPath(
@@ -1221,15 +1323,27 @@ std::filesystem::path ContentManager::ResolveGameUserContentPath(
          title_id;
 }
 
+bool ContentManager::IsRootTaken(const std::string_view root_name) const {
+  auto global_lock = global_critical_region_.Acquire();
+  const string_key_insensitive key(root_name);
+  return open_packages_.count(key) || opening_.count(key);
+}
+
 bool ContentManager::IsContentOpen(
     const std::filesystem::path& package_path) const {
   // A name in another case, with the shared bit or for another user can reach
   // the same package so open ones are matched by their host files.
-  return std::ranges::any_of(open_packages_, [&](const auto& content) {
+  auto same = [&](const std::filesystem::path& open_path) {
     std::error_code ec;
-    return std::filesystem::equivalent(package_path,
-                                       content.second->package_path(), ec);
-  });
+    return std::filesystem::equivalent(package_path, open_path, ec);
+  };
+  return std::ranges::any_of(open_packages_,
+                             [&](const auto& content) {
+                               return same(content.second->package_path());
+                             }) ||
+         std::ranges::any_of(opening_, [&](const auto& opening) {
+           return same(opening.second);
+         });
 }
 
 void ContentManager::CloseOpenedFilesFromContent(

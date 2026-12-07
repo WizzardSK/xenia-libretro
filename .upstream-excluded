@@ -107,3 +107,14 @@ src/xenia/ui/http_download.h
 src/xenia/ui/http_download_wx.cc
 src/xenia/ui/system_files_installer_wx.cc
 src/xenia/ui/system_files_installer_wx.h
+.github/apt-keys
+.github/scripts
+.github/workflows/retry.yml
+.github/workflows/sessions-page.yml
+web
+src/xenia/ui/title_update_dialog_wx.cc
+src/xenia/ui/title_update_dialog_wx.h
+tools/tu-index.py
+tools/xdb-index.py
+assets/xdb
+assets/title_updates
