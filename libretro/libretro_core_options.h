@@ -44,8 +44,6 @@ struct xenia_core_state;
 #define XENIA_OPT_AUDIO_CHANNELS        "xenia_audio_channels"
 #define XENIA_OPT_XMA_DECODER           "xenia_xma_decoder"
 #define XENIA_OPT_DEDICATED_XMA_THREAD  "xenia_dedicated_xma_thread"
-#define XENIA_OPT_ENABLE_XMP            "xenia_enable_xmp"
-#define XENIA_OPT_XMP_DEFAULT_VOLUME    "xenia_xmp_default_volume"
 
 // Core option keys ??? Emulation
 #define XENIA_OPT_TITLE_UPDATES         "xenia_title_updates"
@@ -67,14 +65,10 @@ struct xenia_core_state;
 #define XENIA_OPT_SCALE_THRESHOLD       "xenia_draw_resolution_scale_threshold"
 #define XENIA_OPT_INVALID_UPLOAD        "xenia_gpu_allow_invalid_upload_range"
 #define XENIA_OPT_GAMMA_UNORM16         "xenia_gamma_render_target_as_unorm16"
-#define XENIA_OPT_FORCE_DEPTH_CLAMP     "xenia_force_depth_clamp"
-#define XENIA_OPT_IGNORE_RANGED_OFFSET  "xenia_ignore_offset_for_ranged_allocations"
 #define XENIA_OPT_BREAK_UNIMPLEMENTED   "xenia_break_on_unimplemented_instructions"
 #define XENIA_OPT_SCRIBBLE_HEAP         "xenia_scribble_heap"
 #define XENIA_OPT_SCRIBBLE_HEAP_VALUE   "xenia_scribble_heap_value"
 #define XENIA_OPT_DISABLE_CTX_PROMOTION "xenia_disable_context_promotion"
-#define XENIA_OPT_MOUNT_CACHE           "xenia_mount_cache"
-#define XENIA_OPT_MOUNT_SCRATCH         "xenia_mount_scratch"
 
 // Core option keys ??? Debug
 #define XENIA_OPT_LOG_LEVEL             "xenia_log_level"
@@ -453,43 +447,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         },
         "disabled"
     },
-    {
-        "xenia_enable_xmp",
-        "Music Player (XMP)",
-        "XMP",
-        "Enable the Xbox Music Player for background music playback.",
-        NULL,
-        "Audio",
-        {
-            { "enabled", NULL },
-            { "disabled", NULL },
-            { NULL, NULL }
-        },
-        "enabled"
-    },
-    {
-        "xenia_xmp_default_volume",
-        "Music Player Volume (Restart)",
-        "XMP Volume (Restart)",
-        "Default music volume if the game doesn't set it.",
-        NULL,
-        "Audio",
-        {
-            { "0",   "0%" },
-            { "10",  "10%" },
-            { "20",  "20%" },
-            { "30",  "30%" },
-            { "40",  "40%" },
-            { "50",  "50%" },
-            { "60",  "60%" },
-            { "70",  "70% (Default)" },
-            { "80",  "80%" },
-            { "90",  "90%" },
-            { "100", "100%" },
-            { NULL, NULL }
-        },
-        "70"
-    },
     /* ================================================================ */
     /* --- Emulation ---                                                 */
     /* ================================================================ */
@@ -672,34 +629,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "disabled"
     },
     {
-        "xenia_mount_cache",
-        "Mount Cache Partition (Restart)",
-        "Cache Mount (Restart)",
-        "Enable cache partition mount. Required by some games.",
-        NULL,
-        "Compatibility",
-        {
-            { "enabled", NULL },
-            { "disabled", NULL },
-            { NULL, NULL }
-        },
-        "enabled"
-    },
-    {
-        "xenia_mount_scratch",
-        "Mount Scratch Partition (Restart)",
-        "Scratch Mount (Restart)",
-        "Enable scratch partition mount. Required by some games.",
-        NULL,
-        "Compatibility",
-        {
-            { "disabled", NULL },
-            { "enabled", NULL },
-            { NULL, NULL }
-        },
-        "disabled"
-    },
-    {
         "xenia_occlusion_query",
         "Occlusion Query (Restart)",
         "Occlusion Query (Restart)",
@@ -816,34 +745,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
             { NULL, NULL }
         },
         "enabled"
-    },
-    {
-        "xenia_force_depth_clamp",
-        "Force Depth Clamp",
-        "Depth Clamp",
-        "Use host depth clamping instead of near and far plane clipping.",
-        NULL,
-        "Compatibility",
-        {
-            { "disabled", NULL },
-            { "enabled", NULL },
-            { NULL, NULL }
-        },
-        "disabled"
-    },
-    {
-        "xenia_ignore_offset_for_ranged_allocations",
-        "Ignore Offset for Ranged Allocations",
-        "Ranged Allocations",
-        "Ignore the 4 KB offset for physical allocations with a provided range. Needed by a few games.",
-        NULL,
-        "Compatibility",
-        {
-            { "disabled", NULL },
-            { "enabled", NULL },
-            { NULL, NULL }
-        },
-        "disabled"
     },
     {
         "xenia_break_on_unimplemented_instructions",

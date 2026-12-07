@@ -69,8 +69,6 @@ DECLARE_bool(widescreen);
 DECLARE_int32(video_standard);
 DECLARE_uint32(kernel_display_gamma_type);
 DECLARE_bool(use_dedicated_xma_thread);
-DECLARE_bool(enable_xmp);
-DECLARE_int32(xmp_default_volume);
 DECLARE_bool(apply_patches);
 DECLARE_int32(license_mask);
 DECLARE_int32(user_language);
@@ -86,8 +84,6 @@ DECLARE_bool(depth_bias_shader_offset);
 DECLARE_uint32(draw_resolution_scale_threshold);
 DECLARE_bool(gpu_allow_invalid_upload_range);
 DECLARE_bool(gamma_render_target_as_unorm16);
-DECLARE_bool(force_depth_clamp);
-DECLARE_bool(ignore_offset_for_ranged_allocations);
 DECLARE_bool(break_on_unimplemented_instructions);
 DECLARE_bool(scribble_heap);
 DECLARE_int32(scribble_heap_value);
@@ -180,8 +176,6 @@ DEFINE_path(content_root, "", "Root path for guest content storage.",
             "Storage");
 DEFINE_path(cache_root, "", "Root path for cache files.", "Storage");
 
-DECLARE_bool(mount_scratch);
-DECLARE_bool(mount_cache);
 
 
 DEFINE_transient_bool(portable, false, "Portable mode.", "General");
@@ -961,16 +955,6 @@ static void apply_core_options(void) {
         cvars::use_dedicated_xma_thread = (strcmp(v, "enabled") == 0);
     }
 
-    // Enable XMP (music player)
-    if ((v = opt_get(XENIA_OPT_ENABLE_XMP))) {
-        cvars::enable_xmp = (strcmp(v, "enabled") == 0);
-    }
-
-    // XMP default volume
-    if ((v = opt_get(XENIA_OPT_XMP_DEFAULT_VOLUME))) {
-        cvars::xmp_default_volume = atoi(v);
-    }
-
     // =================================================================
     // Emulation
     // =================================================================
@@ -1054,10 +1038,6 @@ static void apply_core_options(void) {
         cvars::gpu_allow_invalid_upload_range = (strcmp(v, "enabled") == 0);
     if ((v = opt_get(XENIA_OPT_GAMMA_UNORM16)))
         cvars::gamma_render_target_as_unorm16 = (strcmp(v, "enabled") == 0);
-    if ((v = opt_get(XENIA_OPT_FORCE_DEPTH_CLAMP)))
-        cvars::force_depth_clamp = (strcmp(v, "enabled") == 0);
-    if ((v = opt_get(XENIA_OPT_IGNORE_RANGED_OFFSET)))
-        cvars::ignore_offset_for_ranged_allocations = (strcmp(v, "enabled") == 0);
     if ((v = opt_get(XENIA_OPT_BREAK_UNIMPLEMENTED)))
         cvars::break_on_unimplemented_instructions = (strcmp(v, "enabled") == 0);
     if ((v = opt_get(XENIA_OPT_SCRIBBLE_HEAP)))
@@ -1068,16 +1048,6 @@ static void apply_core_options(void) {
     // Disable context promotion
     if ((v = opt_get(XENIA_OPT_DISABLE_CTX_PROMOTION))) {
         cvars::disable_context_promotion = (strcmp(v, "enabled") == 0);
-    }
-
-    // Mount cache partition
-    if ((v = opt_get(XENIA_OPT_MOUNT_CACHE))) {
-        cvars::mount_cache = (strcmp(v, "enabled") == 0);
-    }
-
-    // Mount scratch partition
-    if ((v = opt_get(XENIA_OPT_MOUNT_SCRATCH))) {
-        cvars::mount_scratch = (strcmp(v, "enabled") == 0);
     }
 
     // Log level (0=error, 1=warning, 2=info, 3=debug)
