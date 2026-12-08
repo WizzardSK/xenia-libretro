@@ -266,6 +266,25 @@ dword_result_t XNetLogonGetMachineID_entry(lpqword_t machine_id_ptr) {
 }
 DECLARE_XAM_EXPORT1(XNetLogonGetMachineID, kNetworking, kImplemented);
 
+// The logon state, with the SGADDR titles put in their Live requests and the
+// error of the last failed logon. There is no security gateway so the SGADDR
+// is zeros.
+dword_result_t NetDll_XnpLogonGetStatus_entry(dword_t caller,
+                                              lpvoid_t sgaddr_ptr,
+                                              lpdword_t error_ptr) {
+  constexpr uint32_t kLoggedOff = 1;
+  constexpr uint32_t kLoggedOn = 6;
+  constexpr size_t kSgAddrSize = 0x14;
+  if (sgaddr_ptr) {
+    std::memset(sgaddr_ptr, 0, kSgAddrSize);
+  }
+  if (error_ptr) {
+    *error_ptr = 0;
+  }
+  return LiveConnected(kernel_state()) ? kLoggedOn : kLoggedOff;
+}
+DECLARE_XAM_EXPORT1(NetDll_XnpLogonGetStatus, kNetworking, kImplemented);
+
 dword_result_t NetDll_XNetGetOpt_entry(dword_t one, dword_t option_id,
                                        lpvoid_t buffer_ptr,
                                        lpdword_t buffer_size) {
@@ -373,7 +392,8 @@ DECLARE_XAM_EXPORT1(NetDll_WSACleanup, kNetworking, kImplemented);
 dword_result_t NetDll_WSAGetLastError_entry() {
   return XThread::GetLastError();
 }
-DECLARE_XAM_EXPORT1(NetDll_WSAGetLastError, kNetworking, kImplemented);
+DECLARE_XAM_EXPORT2(NetDll_WSAGetLastError, kNetworking, kImplemented,
+                    kHighFrequency);
 
 dword_result_t NetDll_WSARecvFrom_entry(
     dword_t caller, dword_t socket_handle, pointer_t<XWSABUF> buffers_ptr,
@@ -549,8 +569,8 @@ dword_result_t NetDll_WSAWaitForMultipleEvents_entry(dword_t num_events,
   // The signaled event's index, WSA_WAIT_TIMEOUT or WSA_WAIT_IO_COMPLETION.
   return result;
 }
-DECLARE_XAM_EXPORT2(NetDll_WSAWaitForMultipleEvents, kNetworking, kImplemented,
-                    kBlocking);
+DECLARE_XAM_EXPORT3(NetDll_WSAWaitForMultipleEvents, kNetworking, kImplemented,
+                    kBlocking, kHighFrequency);
 
 dword_result_t NetDll_WSACreateEvent_entry() {
   auto ev = object_ref<XEvent>(new XEvent(kernel_state()));
@@ -1770,7 +1790,7 @@ dword_result_t NetDll_recvfrom_entry(dword_t caller, dword_t socket_handle,
 
   return ret;
 }
-DECLARE_XAM_EXPORT1(NetDll_recvfrom, kNetworking, kImplemented);
+DECLARE_XAM_EXPORT2(NetDll_recvfrom, kNetworking, kImplemented, kHighFrequency);
 
 dword_result_t NetDll_send_entry(dword_t caller, dword_t socket_handle,
                                  lpvoid_t buf_ptr, dword_t buf_len,
