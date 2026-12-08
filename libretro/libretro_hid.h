@@ -96,10 +96,6 @@ class LibretroInputDriver final : public InputDriver {
   retro_set_rumble_state_t rumble_cb_ = nullptr;
   // Tracks which ports the frontend has assigned a device to.
   bool port_connected_[kMaxPorts] = {true, true, true, true};
-  // Ports 2 to 4 count as plugged in from their first input on: RetroArch
-  // gives every port a RetroPad, and a game that sees four controllers asks
-  // a profile for each (Geometry Wars stays at its sign-in)
-  bool port_used_[kMaxPorts] = {true, false, false, false};
 };
 
 // Factory function (matches xe::hid::nop::Create pattern).
