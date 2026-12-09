@@ -63,9 +63,9 @@ static uint16_t StickKey(int x, int y, int deadzone, uint16_t up) {
 LibretroInputDriver::LibretroInputDriver(xe::ui::Window* window,
                                          size_t window_z_order)
     : InputDriver(window, window_z_order) {
-  // Mark all ports connected (RetroArch always has port 0).
+  // Port 1 is connected from the start, the others from their first input.
   for (size_t i = 0; i < kMaxPorts; ++i) {
-    states_[i].connected = (i == 0);
+    states_[i].connected = port_connected_[i] && port_used_[i];
   }
 }
 
@@ -333,8 +333,10 @@ void LibretroInputDriver::UpdateFromLibretro(
     s.right_trigger = rt;
     if (lt || rt) any_input = true;
 
-    // A port is connected if the frontend assigned a device to it.
-    s.connected = port_connected_[port];
+    // A port is connected if the frontend assigned a device to it and,
+    // past the first, it has been used.
+    if (any_input && port_connected_[port]) port_used_[port] = true;
+    s.connected = port_connected_[port] && port_used_[port];
 
     if (any_input && s.connected) s.packet_number++;
     UpdateKeystrokes(port);
@@ -351,7 +353,7 @@ void LibretroInputDriver::SetPortDevice(unsigned port, unsigned device) {
   std::lock_guard<std::mutex> lock(state_mutex_);
   // RETRO_DEVICE_NONE (0) = disconnected, other = connected.
   port_connected_[port] = (device != RETRO_DEVICE_NONE);
-  states_[port].connected = port_connected_[port];
+  states_[port].connected = port_connected_[port] && port_used_[port];
   if (!port_connected_[port]) {
     // Clear state for disconnected port
     std::memset(&states_[port], 0, sizeof(states_[port]));
