@@ -2,7 +2,7 @@
 
 A [libretro](https://www.libretro.com/) core of [Xenia Edge](https://github.com/has207/xenia-edge), the Xbox 360 emulator, for RetroArch and other libretro frontends.
 
-The emulator is upstream's: this repository follows xenia-edge and adds the libretro frontend in `libretro/`. It holds the core only; upstream's standalone UI, packaging and CI are not part of it (the paths are listed in `.upstream-excluded`). The version the core reports is upstream's, with the upstream commit it is merged to (`upstream.version`). The core is currently on xenia-edge commit 8dc77b0 of 7 October 2026.
+The emulator is upstream's: this repository follows xenia-edge and adds the libretro frontend in `libretro/`. It holds the core only; upstream's standalone UI, packaging and CI are not part of it (the paths are listed in `.upstream-excluded`). The version the core reports is upstream's, with the upstream commit it is merged to (`upstream.version`). The core is currently on xenia-edge 20261208.0, commit 8662c3baf of 8 December 2026.
 
 ## Downloads
 
@@ -46,6 +46,12 @@ cd xenia-libretro
 ```
 
 The CI workflow `.github/workflows/libretro.yml` builds every platform, including the Android cross build.
+
+## Updating from upstream
+
+Upstream is [Xenia Edge](https://github.com/has207/xenia-edge), branch `edge`. Upstream is merged in full, not commit by commit, when it has something worth taking (a release, compatibility fixes), and not on a schedule. Each merge is built on a test branch and tested before it reaches the `libretro` branch, as an upstream change can break the libretro side of the core even when it builds.
+
+After a merge, `upstream.version` names the upstream version merged, which is the version the core reports, along with the version named at the top of this file, and a new release is built. The paths in `.upstream-excluded` (the standalone's parts) were deleted on purpose and stay deleted. Right after merging, run `git rm -r -q --ignore-unmatch --pathspec-from-file=.upstream-excluded`, and never resolve a conflict on one of those paths by restoring the file.
 
 ## License
 
