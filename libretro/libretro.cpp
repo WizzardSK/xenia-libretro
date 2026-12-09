@@ -1679,6 +1679,12 @@ static bool xenia_setup_and_launch(const char *path) {
                 -> std::vector<std::unique_ptr<xe::hid::InputDriver>> {
                 std::vector<std::unique_ptr<xe::hid::InputDriver>> v;
                 auto drv = std::make_unique<xe::hid::libretro_hid::LibretroInputDriver>(window, 0);
+                // The devices RetroArch set before the driver existed: it is
+                // made by SetupSubsystems, after Setup, so they were replayed
+                // to no driver and a port set to None stayed connected.
+                for (unsigned p = 0; p < 4; ++p) {
+                    drv->SetPortDevice(p, core_state.port_devices[p]);
+                }
                 lr_input_driver = drv.get();
                 v.push_back(std::move(drv));
                 return v;
@@ -1689,12 +1695,6 @@ static bool xenia_setup_and_launch(const char *path) {
                       "Emulator::Setup failed 0x%08X\n", status);
             xenia_emulator.reset();
             return false;
-        }
-
-        if (lr_input_driver) {
-            for (unsigned p = 0; p < 4; ++p) {
-                lr_input_driver->SetPortDevice(p, core_state.port_devices[p]);
-            }
         }
 
         // Setup only keeps the factories since upstream split it: graphics,
