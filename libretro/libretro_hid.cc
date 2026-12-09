@@ -63,10 +63,9 @@ static uint16_t StickKey(int x, int y, int deadzone, uint16_t up) {
 LibretroInputDriver::LibretroInputDriver(xe::ui::Window* window,
                                          size_t window_z_order)
     : InputDriver(window, window_z_order) {
-  // Treat all supported ports as connected until the frontend explicitly
-  // reports RETRO_DEVICE_NONE for a port.
+  // Mark all ports connected (RetroArch always has port 0).
   for (size_t i = 0; i < kMaxPorts; ++i) {
-    states_[i].connected = port_connected_[i];
+    states_[i].connected = (i == 0);
   }
 }
 

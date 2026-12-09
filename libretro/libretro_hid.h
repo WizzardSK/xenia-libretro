@@ -95,7 +95,7 @@ class LibretroInputDriver final : public InputDriver {
   void UpdateKeystrokes(size_t port);
   retro_set_rumble_state_t rumble_cb_ = nullptr;
   // Tracks which ports the frontend has assigned a device to.
-  bool port_connected_[kMaxPorts] = {true, true, true, true};
+  bool port_connected_[kMaxPorts] = {true, false, false, false};
 };
 
 // Factory function (matches xe::hid::nop::Create pattern).
