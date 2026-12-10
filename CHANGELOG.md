@@ -2,6 +2,10 @@
 
 What changed in the libretro core of this fork, newest first. Changes that come with a merge of upstream Xenia Edge are in upstream's own history; a merge is noted here with the upstream commit it brought in.
 
+## December 2026
+
+- Windows builds from the libretro buildbot build again: the music from host media apps that Xenia Edge 20261208.0 brought needs C++/WinRT headers, which the buildbot's Windows toolchain lacks, so those builds go without it (as on Linux, Android and macOS). The Windows builds from this repository's own CI keep it.
+
 ## November 2026
 
 - Install Content as in standalone Xenia Edge: packages (DLC, title updates and others) put in system/Xenia-Edge/install, in its root or in subfolders, are installed into content at the next start of the core, with any game, and removed from install. A file that cannot be installed stays there and RetroArch shows its name (NNshi).

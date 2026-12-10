@@ -9,6 +9,11 @@
 
 #include "xenia/apu/host_media_session.h"
 
+// libretro: the buildbot's Windows cross toolchain (xwin) has no C++/WinRT
+// headers; without them host_media_session.cc gives the stub, as on other
+// platforms
+#if __has_include(<winrt/Windows.Foundation.h>)
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -405,3 +410,5 @@ std::unique_ptr<HostMediaSession> HostMediaSession::Create() {
 
 }  // namespace apu
 }  // namespace xe
+
+#endif  // __has_include(<winrt/Windows.Foundation.h>)

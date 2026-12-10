@@ -14,9 +14,11 @@
 namespace xe {
 namespace apu {
 
-#if !XE_PLATFORM_WIN32
+// libretro: also on Windows without the C++/WinRT headers (the buildbot's
+// cross toolchain), see host_media_session_win.cc
+#if !XE_PLATFORM_WIN32 || !__has_include(<winrt/Windows.Foundation.h>)
 std::unique_ptr<HostMediaSession> HostMediaSession::Create() { return nullptr; }
-#endif  // !XE_PLATFORM_WIN32
+#endif
 
 }  // namespace apu
 }  // namespace xe
