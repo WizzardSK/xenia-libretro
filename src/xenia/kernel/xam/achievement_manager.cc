@@ -38,6 +38,9 @@ namespace xe {
 namespace kernel {
 namespace xam {
 
+std::function<void(const std::string&)> achievement_earned_notice;
+
+
 AchievementManager::AchievementManager() {
   default_achievements_backend_ = std::make_unique<GpdAchievementBackend>();
 
@@ -158,6 +161,9 @@ void AchievementManager::ShowAchievementEarnedNotification(
     // for the window's app context crashed the title's thread at the first
     // achievement (NNshi, Mushihimesama Futari).
     XELOGI("Achievement earned: {}", description);
+    if (achievement_earned_notice) {
+      achievement_earned_notice(description);
+    }
     return;
   }
   ui::WindowedAppContext& app_context =

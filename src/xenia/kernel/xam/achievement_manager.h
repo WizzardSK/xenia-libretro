@@ -10,6 +10,7 @@
 #ifndef XENIA_KERNEL_XAM_ACHIEVEMENT_MANAGER_H_
 #define XENIA_KERNEL_XAM_ACHIEVEMENT_MANAGER_H_
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -191,6 +192,11 @@ class AchievementBackendInterface {
   virtual bool SaveAchievementData(const uint64_t xuid, const uint32_t title_id,
                                    const Achievement* achievement) = 0;
 };
+
+// Without a window (the libretro core): an earned achievement, as
+// "<gamerscore>G - <name>", to show on the frontend's screen. Set by the
+// core; called from the title's thread.
+extern std::function<void(const std::string&)> achievement_earned_notice;
 
 class AchievementManager {
  public:

@@ -4,6 +4,9 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 
 ## December 2026
 
+- Achievements: an earned one is shown by RetroArch ("Achievement unlocked: 10G - <name>"); the standalone's popup needs its window, which the core does not have (issue #5).
+- At the start RetroArch shows the game's Title ID, Media ID and version, with the disc's version when a title update is applied, and the number of DLC packages installed for it; the log lists their names (issue #5).
+- Start Core without content starts the dashboard of the installed system files (system/Xenia-Edge/system/flash/dash.xex, as standalone's Tools > Install System Files puts it), as standalone's Start Dashboard (issue #5).
 - Windows builds from the libretro buildbot build again: the music from host media apps that Xenia Edge 20261208.0 brought needs C++/WinRT headers, which the buildbot's Windows toolchain lacks, so those builds go without it (as on Linux, Android and macOS). The Windows builds from this repository's own CI keep it.
 
 ## November 2026

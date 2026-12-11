@@ -99,7 +99,11 @@ DECLARE_bool(disable_context_promotion);
 #endif
 #include "xenia/vfs/virtual_file_system.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/xam/achievement_manager.h"
 #include "xenia/kernel/xam/xam_ui.h"
+#include "xenia/kernel/xam/content_manager.h"
+#include "xenia/kernel/xam/xam_content_device.h"
+#include "xenia/kernel/user_module.h"
 #include "xenia/kernel/guest_scheduler.h"
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/xam_state.h"
@@ -740,6 +744,51 @@ static std::mutex s_notice_mutex;
 static std::string s_notice;
 // Dialog Notifications: whether an answered dialog is shown as one
 static std::atomic<bool> s_dialog_notices{true};
+
+static std::string xenia_version_string(uint32_t value) {
+    const xe::xex2_version v{value};
+    return std::to_string(+v.major) + "." + std::to_string(+v.minor) + "." +
+           std::to_string(+v.build) + "." + std::to_string(+v.qfe);
+}
+
+// What standalone shows of the title (issue #5): its Title ID, Media ID and
+// version, with the title update's over the disc's, and the DLC installed
+// for it. Logged, and shown by RetroArch at the start.
+static void xenia_title_info(void) {
+    auto *kernel = xenia_emulator->kernel_state();
+    auto module = kernel->GetExecutableModule();
+    if (!module)
+        return;
+    xe::xex2_opt_execution_info *info = nullptr;
+    module->GetOptHeader(XEX_HEADER_EXECUTION_INFO, &info);
+    if (!info)
+        return;
+    char ids[64];
+    snprintf(ids, sizeof(ids), "Title ID %08X, Media ID %08X",
+             (uint32_t)info->title_id, (uint32_t)info->media_id);
+    std::string text = ids;
+    const uint32_t version = info->version_value, base = info->base_version_value;
+    text += ", version " + xenia_version_string(version);
+    if (base && version != base)
+        text += " (title update, disc " + xenia_version_string(base) + ")";
+    const auto dlc = kernel->content_manager()->ListContent(
+        static_cast<uint32_t>(xe::kernel::xam::DummyDeviceId::HDD), 0,
+        info->title_id, xe::XContentType::kMarketplaceContent);
+    if (!dlc.empty()) {
+        text += ", DLC " + std::to_string(dlc.size());
+        std::string names;
+        for (const auto &d : dlc) {
+            if (!names.empty())
+                names += "; ";
+            names += xe::to_utf8(d.display_name());
+        }
+        xenia_log(RETRO_LOG_INFO, "DLC: %s\n", names.c_str());
+    }
+    xenia_log(RETRO_LOG_INFO, "%s: %s\n",
+              xenia_emulator->title_name().c_str(), text.c_str());
+    std::lock_guard<std::mutex> lock(s_notice_mutex);
+    s_notice = text;
+}
 
 // system/Xenia-Edge, where the core keeps everything (xenia_setup_and_launch)
 static std::filesystem::path xenia_root_dir(void) {
@@ -1734,6 +1783,13 @@ static bool xenia_setup_and_launch(const char *path) {
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
                 s_notice = title + ": " + answer;
             };
+        // Achievements: no window for the standalone's popup, so an earned
+        // one is shown by RetroArch (issue #5)
+        xe::kernel::xam::achievement_earned_notice =
+            [](const std::string &description) {
+                std::lock_guard<std::mutex> lock(s_notice_mutex);
+                s_notice = "Achievement unlocked: " + description;
+            };
         // No window to ask for another disc in: Disc Control answers
         disc::set_notice([](const std::string &text) {
             std::lock_guard<std::mutex> lock(s_notice_mutex);
@@ -1771,6 +1827,7 @@ static bool xenia_setup_and_launch(const char *path) {
         }
 
         game_loaded = true;
+        xenia_title_info();
         return true;
 
     } catch (const std::exception &e) {
@@ -2025,6 +2082,10 @@ RETRO_API void retro_set_environment(retro_environment_t cb) {
     if (cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir) && dir)
         snprintf(core_state.save_dir, sizeof(core_state.save_dir), "%s", dir);
 
+    // Started without content: the installed dashboard (retro_load_game)
+    bool no_game = true;
+    cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &no_game);
+
 }
 
 RETRO_API void retro_set_video_refresh(retro_video_refresh_t cb)      { core_state.video_cb       = cb; }
@@ -2096,15 +2157,31 @@ RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) 
 static struct retro_rumble_interface s_rumble = {};
 
 RETRO_API bool retro_load_game(const struct retro_game_info *info) {
-    if (!info || !info->path) {
-        xenia_log(RETRO_LOG_ERROR, "No game path supplied\n");
-        return false;
+    // Without content (Start Core): the dashboard of the system files, as
+    // standalone's Start Dashboard (system/Xenia-Edge/system/flash/dash.xex,
+    // put there by standalone's Tools > Install System Files) (issue #5)
+    std::string dashboard;
+    if (!info || !info->path || !*info->path) {
+        dashboard = xe::path_to_utf8(xenia_root_dir() / "system" / "flash" /
+                                     "dash.xex");
+        std::error_code ec;
+        if (!std::filesystem::exists(xe::to_path(dashboard), ec)) {
+            xenia_log(RETRO_LOG_ERROR, "No content, and no dashboard at %s\n",
+                      dashboard.c_str());
+            struct retro_message msg = {
+                "No dashboard: install the system files in "
+                "system/Xenia-Edge/system", 360 };
+            core_state.environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
+            return false;
+        }
+        xenia_log(RETRO_LOG_INFO, "No content: starting the dashboard\n");
     }
     // An .m3u is the game's discs; the game starts from its first (or the
     // one Disc Control had in last time), and asks for the others itself
-    const std::string start_disc = disc::load(info->path);
+    const std::string start_disc =
+        disc::load(dashboard.empty() ? info->path : dashboard.c_str());
     if (start_disc.empty()) {
-        xenia_log(RETRO_LOG_ERROR, "No disc listed in %s\n", info->path);
+        xenia_log(RETRO_LOG_ERROR, "No disc listed in %s\n", dashboard.empty() ? info->path : dashboard.c_str());
         return false;
     }
     snprintf(core_state.game_path, sizeof(core_state.game_path),
