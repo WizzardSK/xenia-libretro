@@ -756,7 +756,7 @@ static std::string xenia_version_string(uint32_t value) {
 // What standalone shows of the title (issue #5): its Title ID, Media ID and
 // version, with the title update's over the disc's, and the DLC installed
 // for it. Logged, and shown by RetroArch at the start.
-// The running title's information, as rows of the Game Information category
+// The running title's information, as rows of the Title Information category
 // of the core options (issue #5): published with the options once the title
 // is loaded, and gone after it is unloaded. Each row is an option with one
 // value, the information itself.
@@ -776,7 +776,7 @@ static void xenia_title_info(void) {
     snprintf(ids, sizeof(ids), "Title ID %08X, Media ID %08X",
              (uint32_t)info->title_id, (uint32_t)info->media_id);
     s_info.clear();
-    s_info.emplace_back("Title", xenia_emulator->title_name());
+    s_info.emplace_back("Title Name", xenia_emulator->title_name());
     snprintf(id, sizeof(id), "%08X", (uint32_t)info->title_id);
     s_info.emplace_back("Title ID", id);
     snprintf(id, sizeof(id), "%08X", (uint32_t)info->media_id);
@@ -786,11 +786,10 @@ static void xenia_title_info(void) {
     text += ", version " + xenia_version_string(version);
     if (base && version != base)
         text += " (title update, disc " + xenia_version_string(base) + ")";
-    s_info.emplace_back("Version", xenia_version_string(version));
-    s_info.emplace_back("Title update",
-                        base && version != base
-                            ? "applied (disc " + xenia_version_string(base) + ")"
-                            : "none");
+    // the disc's version and the title update's, each on its own (issue #5)
+    s_info.emplace_back("Base Version", xenia_version_string(base ? base : version));
+    s_info.emplace_back("Title Update Version",
+                        base && version != base ? xenia_version_string(version) : "none");
     const auto dlc = kernel->content_manager()->ListContent(
         static_cast<uint32_t>(xe::kernel::xam::DummyDeviceId::HDD), 0,
         info->title_id, xe::XContentType::kMarketplaceContent);
