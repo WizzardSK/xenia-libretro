@@ -4,6 +4,8 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 
 ## December 2026
 
+- A package loaded with Load Content is installed as standalone's Install Content does it: an XBLA game (once) before it starts, so it is also on the dashboard; a title update or DLC, after which the dashboard starts, or RetroArch says it was installed when there is no dashboard. Loading a title update or DLC used to start it as a game, which crashed (issue #5).
+- Core options > Game Information: the running game's title, Title ID, Media ID, version, title update and DLC (each by name), there for as long as the game runs, notifications on or off (issue #5).
 - Achievements: an earned one is shown by RetroArch ("Achievement unlocked: 10G - <name>"); the standalone's popup needs its window, which the core does not have (issue #5).
 - At the start RetroArch shows the game's Title ID, Media ID and version, with the disc's version when a title update is applied, and the number of DLC packages installed for it; the log lists their names (issue #5).
 - Start Core without content starts the dashboard of the installed system files (system/Xenia-Edge/system/flash/dash.xex, as standalone's Tools > Install System Files puts it), as standalone's Start Dashboard (issue #5).

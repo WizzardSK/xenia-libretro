@@ -98,6 +98,8 @@ DECLARE_bool(disable_context_promotion);
 #include "libretro_d3d12_presenter.h"
 #endif
 #include "xenia/vfs/virtual_file_system.h"
+#include "xenia/vfs/devices/xcontent_container_device.h"
+#include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/xam/achievement_manager.h"
 #include "xenia/kernel/xam/xam_ui.h"
@@ -754,6 +756,13 @@ static std::string xenia_version_string(uint32_t value) {
 // What standalone shows of the title (issue #5): its Title ID, Media ID and
 // version, with the title update's over the disc's, and the DLC installed
 // for it. Logged, and shown by RetroArch at the start.
+// The running title's information, as rows of the Game Information category
+// of the core options (issue #5): published with the options once the title
+// is loaded, and gone after it is unloaded. Each row is an option with one
+// value, the information itself.
+static std::vector<std::pair<std::string, std::string>> s_info;
+static void publish_core_options(void);
+
 static void xenia_title_info(void) {
     auto *kernel = xenia_emulator->kernel_state();
     auto module = kernel->GetExecutableModule();
@@ -763,14 +772,25 @@ static void xenia_title_info(void) {
     module->GetOptHeader(XEX_HEADER_EXECUTION_INFO, &info);
     if (!info)
         return;
-    char ids[64];
+    char ids[64], id[16];
     snprintf(ids, sizeof(ids), "Title ID %08X, Media ID %08X",
              (uint32_t)info->title_id, (uint32_t)info->media_id);
+    s_info.clear();
+    s_info.emplace_back("Title", xenia_emulator->title_name());
+    snprintf(id, sizeof(id), "%08X", (uint32_t)info->title_id);
+    s_info.emplace_back("Title ID", id);
+    snprintf(id, sizeof(id), "%08X", (uint32_t)info->media_id);
+    s_info.emplace_back("Media ID", id);
     std::string text = ids;
     const uint32_t version = info->version_value, base = info->base_version_value;
     text += ", version " + xenia_version_string(version);
     if (base && version != base)
         text += " (title update, disc " + xenia_version_string(base) + ")";
+    s_info.emplace_back("Version", xenia_version_string(version));
+    s_info.emplace_back("Title update",
+                        base && version != base
+                            ? "applied (disc " + xenia_version_string(base) + ")"
+                            : "none");
     const auto dlc = kernel->content_manager()->ListContent(
         static_cast<uint32_t>(xe::kernel::xam::DummyDeviceId::HDD), 0,
         info->title_id, xe::XContentType::kMarketplaceContent);
@@ -784,6 +804,10 @@ static void xenia_title_info(void) {
         }
         xenia_log(RETRO_LOG_INFO, "DLC: %s\n", names.c_str());
     }
+    s_info.emplace_back("DLC", std::to_string(dlc.size()) + " installed");
+    for (size_t i = 0; i < dlc.size(); i++)
+        s_info.emplace_back("DLC " + std::to_string(i + 1), xe::to_utf8(dlc[i].display_name()));
+    publish_core_options();
     xenia_log(RETRO_LOG_INFO, "%s: %s\n",
               xenia_emulator->title_name().c_str(), text.c_str());
     std::lock_guard<std::mutex> lock(s_notice_mutex);
@@ -823,6 +847,22 @@ static void publish_core_options(void) {
         d.values[1] = { "enabled", nullptr };
         d.values[2] = { nullptr, nullptr };
         d.default_value = p.default_on ? "enabled" : "disabled";
+        defs.push_back(d);
+    }
+    // (an option's key is the row's number: RetroArch keeps no value of
+    // these that matters, the one value is the information)
+    static std::vector<std::string> info_keys;
+    info_keys.resize(s_info.size());
+    for (size_t i = 0; i < s_info.size(); i++) {
+        info_keys[i] = "xenia_info_" + std::to_string(i);
+        retro_core_option_v2_definition d{};
+        d.key = info_keys[i].c_str();
+        d.desc = s_info[i].first.c_str();
+        d.desc_categorized = s_info[i].first.c_str();
+        d.category_key = "info";
+        d.values[0] = { "info", s_info[i].second.c_str() };
+        d.values[1] = { nullptr, nullptr };
+        d.default_value = "info";
         defs.push_back(d);
     }
     defs.push_back({});
@@ -1630,6 +1670,66 @@ static void xenia_install_content(const std::filesystem::path &install) {
                               : std::to_string(installed) + " packages installed");
 }
 
+enum class LoadedPackage { kNone, kGame, kAddOn };
+// A title update or DLC installed with no dashboard to start: the load ends
+// there, with the message that it was installed, not that the game failed
+static bool s_installed_only = false;
+
+// The content RetroArch loaded, when it is a package to install: an XBLA
+// game (installed once; kGame) or a title update or DLC (installed each time,
+// as standalone's Install Content overwrites; kAddOn). kNone: not one of
+// these (a disc, a XEX, an indie or original Xbox package), or not installed.
+static LoadedPackage xenia_install_loaded_package(const std::filesystem::path &file) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec))
+        return LoadedPackage::kNone;
+    const auto header = xe::vfs::XContentContainerDevice::ReadContainerHeader(file);
+    if (!header || !header->content_header.is_magic_valid())
+        return LoadedPackage::kNone;
+    const auto type = header->content_metadata.content_type.get();
+    const bool game = type == xe::XContentType::kArcadeTitle;
+    const bool add_on =
+        type == xe::XContentType::kInstaller ||
+        (type == xe::XContentType::kMarketplaceContent &&
+         header->content_metadata.execution_info.title_id.get() !=
+             xe::kernel::kXN_2002);
+    if (!game && !add_on)
+        return LoadedPackage::kNone;
+
+    auto notify = [](const std::string &text) {
+        static std::vector<std::string> keep;  // RetroArch reads the text later
+        keep.push_back(text);
+        struct retro_message msg = { keep.back().c_str(), 360 };
+        core_state.environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
+    };
+    const std::string file_name = xe::path_to_utf8(file.filename());
+    xe::Emulator::ContentInstallEntry entry(file);
+    xe::X_STATUS status = xenia_emulator->ProcessContentPackageHeader(file, entry);
+    if (XSUCCEEDED(status) && game &&
+        fs::exists(xenia_emulator->content_root() / entry.data_installation_path_, ec)) {
+        xenia_log(RETRO_LOG_INFO, "Install: %s already installed\n", file_name.c_str());
+        return LoadedPackage::kGame;
+    }
+    if (XSUCCEEDED(status))
+        status = xenia_emulator->InstallContentPackage(file, entry);
+    if (XFAILED(status)) {
+        xenia_log(RETRO_LOG_ERROR, "Install: %s could not be installed (%s, 0x%08X)\n",
+                  file_name.c_str(), entry.installation_error_message_.c_str(), status);
+        notify(file_name + " could not be installed");
+        return game ? LoadedPackage::kGame : LoadedPackage::kAddOn;
+    }
+    xenia_log(RETRO_LOG_INFO, "Install: %s (%s) to content/%s\n", file_name.c_str(),
+              entry.name_.c_str(), xe::path_to_utf8(entry.data_installation_path_).c_str());
+    if (game)
+        notify(entry.name_ + " installed");
+    else
+        notify(entry.name_ + (type == xe::XContentType::kInstaller
+                                  ? " (title update) installed: start the game to use it"
+                                  : " (DLC) installed: start the game to use it"));
+    return game ? LoadedPackage::kGame : LoadedPackage::kAddOn;
+}
+
 static bool xenia_setup_and_launch(const char *path) {
     try {
         namespace fs = std::filesystem;
@@ -1769,6 +1869,32 @@ static bool xenia_setup_and_launch(const char *path) {
         xenia_sign_in();
         // After the sign-in: a save goes to the profile signed in
         xenia_install_content(root / "install");
+
+        // A package loaded as content is installed as standalone's Install
+        // Content does it (issue #5): an XBLA game then also shows on the
+        // dashboard, and starts as before; a title update or DLC has nothing
+        // to start, so the dashboard starts if there is one
+        std::string launch_path = path;
+        switch (xenia_install_loaded_package(xe::to_path(std::string_view(path)))) {
+            case LoadedPackage::kGame:
+            case LoadedPackage::kNone:
+                break;
+            case LoadedPackage::kAddOn: {
+                const fs::path dash = root / "system" / "flash" / "dash.xex";
+                std::error_code dec;
+                if (!fs::exists(dash, dec)) {
+                    s_installed_only = true;
+                    xenia_emulator.reset();
+                    return false;
+                }
+                launch_path = xe::path_to_utf8(dash);
+                core_state.title_id = 0;
+                break;
+            }
+        }
+        path = launch_path.c_str();
+        if (launch_path != core_state.game_path)  // a reset starts the dashboard
+            snprintf(core_state.game_path, sizeof(core_state.game_path), "%s", path);
 
         xenia_log(RETRO_LOG_INFO, "Launching %s\n", path);
         // Patch Manager: the game's module is loaded inside LaunchPath, on
@@ -2313,6 +2439,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info) {
 }
 
 static void launch_game(void) {
+    s_installed_only = false;
     bool ok = xenia_setup_and_launch(core_state.game_path);
 
     // Now that the HID driver exists, give it the rumble callback
@@ -2320,7 +2447,7 @@ static void launch_game(void) {
         lr_input_driver->SetRumbleCallback(s_rumble.set_rumble_state);
     if (ok) {
         pause_watchdog_start();
-    } else {
+    } else if (!s_installed_only) {
         struct retro_message msg = { "Xenia could not start the game - see the log", 600 };
         core_state.environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
     }
@@ -2334,8 +2461,9 @@ RETRO_API void retro_unload_game(void) {
     xenia_shutdown();
     disc::unload();
     core_state.title_id = 0;
-    if (!gamedb::patches().empty()) {
+    if (!gamedb::patches().empty() || !s_info.empty()) {
         gamedb::forget_patches();
+        s_info.clear();
         publish_core_options();
     }
 }
