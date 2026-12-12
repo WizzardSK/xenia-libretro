@@ -4,6 +4,7 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 
 ## December 2026
 
+- The dashboard lists the installed XBLA games: it listed standalone's game library in their place, which the core does not have, so none showed. Title Information's Base Version is the disc's version, read from the game's executable, and no longer the title update's (issue #5).
 - A package loaded with Load Content is installed as standalone's Install Content does it: an XBLA game (once) before it starts, so it is also on the dashboard; a title update or DLC, after which the dashboard starts, or RetroArch says it was installed when there is no dashboard. Loading a title update or DLC used to start it as a game, which crashed (issue #5).
 - Core options > Title Information: the running game's title name, Title ID, Media ID, base version, title update version and DLC (each by name), there for as long as the game runs, notifications on or off (issue #5).
 - Achievements: an earned one is shown by RetroArch ("Achievement unlocked: 10G - <name>"); the standalone's popup needs its window, which the core does not have (issue #5).

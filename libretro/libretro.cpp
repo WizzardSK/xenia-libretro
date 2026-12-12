@@ -88,6 +88,7 @@ DECLARE_bool(break_on_unimplemented_instructions);
 DECLARE_bool(scribble_heap);
 DECLARE_int32(scribble_heap_value);
 DECLARE_bool(disable_context_promotion);
+DECLARE_bool(dashboard_game_library);
 #ifdef _WIN32
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
 #endif
@@ -99,6 +100,8 @@ DECLARE_bool(disable_context_promotion);
 #endif
 #include "xenia/vfs/virtual_file_system.h"
 #include "xenia/vfs/devices/xcontent_container_device.h"
+#include "xenia/vfs/xex_metadata.h"
+#include "xenia/base/memory.h"
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/xam/achievement_manager.h"
@@ -763,6 +766,33 @@ static std::string xenia_version_string(uint32_t value) {
 static std::vector<std::pair<std::string, std::string>> s_info;
 static void publish_core_options(void);
 
+// The version in the executable's own file, the disc's: the module in memory
+// has the title update's headers once one is applied (issue #5). 0 when it
+// can't be read.
+static uint32_t xenia_file_version(const std::string &guest_path) {
+    auto *entry = xenia_emulator->kernel_state()->file_system()->ResolvePath(guest_path);
+    if (!entry || entry->size() < 16)
+        return 0;
+    xe::vfs::File *file = nullptr;
+    if (XFAILED(entry->Open(xe::vfs::FileAccess::kGenericRead, &file)) || !file)
+        return 0;
+    std::vector<uint8_t> data(16);
+    size_t read = 0;
+    uint32_t version = 0;
+    if (XSUCCEEDED(file->ReadSync(data, 0, &read)) && read == data.size()) {
+        const uint32_t header_size = xe::load_and_swap<uint32_t>(data.data() + 8);
+        if (header_size >= 16 && header_size <= entry->size() &&
+            header_size <= 16 * 1024 * 1024) {
+            data.resize(header_size);
+            if (XSUCCEEDED(file->ReadSync(data, 0, &read)) && read == data.size())
+                if (auto metadata = xe::vfs::ExtractXexMetadata(data.data(), data.size()))
+                    version = metadata->version.value();
+        }
+    }
+    file->Destroy();
+    return version;
+}
+
 static void xenia_title_info(void) {
     auto *kernel = xenia_emulator->kernel_state();
     auto module = kernel->GetExecutableModule();
@@ -782,14 +812,18 @@ static void xenia_title_info(void) {
     snprintf(id, sizeof(id), "%08X", (uint32_t)info->media_id);
     s_info.emplace_back("Media ID", id);
     std::string text = ids;
-    const uint32_t version = info->version_value, base = info->base_version_value;
+    // The running version is the title update's when one is applied; the
+    // disc's is read from the executable's file (issue #5)
+    const uint32_t version = info->version_value;
+    const uint32_t file_version = xenia_file_version(module->path());
+    const uint32_t base = file_version ? file_version : version;
     text += ", version " + xenia_version_string(version);
-    if (base && version != base)
+    if (version != base)
         text += " (title update, disc " + xenia_version_string(base) + ")";
     // the disc's version and the title update's, each on its own (issue #5)
-    s_info.emplace_back("Base Version", xenia_version_string(base ? base : version));
+    s_info.emplace_back("Base Version", xenia_version_string(base));
     s_info.emplace_back("Title Update Version",
-                        base && version != base ? xenia_version_string(version) : "none");
+                        version != base ? xenia_version_string(version) : "none");
     const auto dlc = kernel->content_manager()->ListContent(
         static_cast<uint32_t>(xe::kernel::xam::DummyDeviceId::HDD), 0,
         info->title_id, xe::XContentType::kMarketplaceContent);
@@ -1751,6 +1785,10 @@ static bool xenia_setup_and_launch(const char *path) {
         fs::create_directories(content / "0000000000000000", ec);
         // Where packages are put to be installed at the next start (NNshi)
         fs::create_directories(root / "install", ec);
+        // The dashboard lists the installed games (XBLA) as the console does:
+        // its list of standalone's game library, which takes their place
+        // there, is empty without standalone's window (issue #5)
+        cvars::dashboard_game_library = false;
         // Initialize Xenia logging first: its default file is beside the
         // executable, which for a core is the frontend's folder; and its errors
         // and warnings go to the frontend's log as well
