@@ -571,6 +571,9 @@ class Emulator {
   void ChangeDisc();
   // Takes whatever disc is in the drive out of it.
   void EjectDisc();
+  // Mounts the disc image at |path| in the drive, or returns false when it
+  // can't (public for the libretro core's Disc Control).
+  bool InsertDisc(const std::filesystem::path& path);
   // Asked on the UI thread for the disc to put in the drive. An empty path
   // leaves it empty.
   using DiscPicker = std::function<std::filesystem::path()>;
@@ -679,9 +682,6 @@ class Emulator {
   // Sets the emulator up again after Shutdown(). Nothing runs without it, so a
   // failure is fatal.
   void SetupAgain();
-  // Mounts the disc image at |path| in the drive, or returns false when it
-  // can't.
-  bool InsertDisc(const std::filesystem::path& path);
   // Takes the original Xbox game XeFu runs out of the drive.
   void EjectXboxGame() {
     xbox_disc_path_.clear();

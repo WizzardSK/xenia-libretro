@@ -2134,12 +2134,12 @@ static bool xenia_setup_and_launch(const char *path) {
             auto *smc = xenia_emulator->kernel_state()->smc();
             if (ejected) {
                 xenia_emulator->EjectDisc();
-                smc->SetTrayState(xe::kernel::X_DVD_TRAY_STATE::OPEN);
+                smc->SetTrayState(::X_DVD_TRAY_STATE::OPEN);
                 return;
             }
             if (!path.empty() && !xenia_emulator->InsertDisc(xe::to_path(std::string_view(path))))
                 xenia_log(RETRO_LOG_WARN, "Disc Control: %s is not a disc image Xenia takes\n", path.c_str());
-            smc->SetTrayState(xe::kernel::X_DVD_TRAY_STATE::CLOSED);
+            smc->SetTrayState(::X_DVD_TRAY_STATE::CLOSED);
         });
         static bool s_patches_listed;
         s_patches_listed = false;
