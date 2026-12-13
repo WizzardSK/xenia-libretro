@@ -106,6 +106,7 @@ DECLARE_string(launch_module);
 #include "xenia/base/memory.h"
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/smc.h"
 #include "xenia/kernel/guest_scheduler.h"
 #include "xenia/kernel/xthread.h"
 #include "xenia/kernel/xam/achievement_manager.h"
@@ -768,6 +769,81 @@ static std::string xenia_version_string(uint32_t value) {
 // is loaded, and gone after it is unloaded. Each row is an option with one
 // value, the information itself.
 static std::vector<std::pair<std::string, std::string>> s_info;
+
+// The running title's DLC and title updates, each with an option of the
+// Title Information category that removes it from the hard drive (issue #5).
+// Xenia has a package open while the title runs, so it goes when the
+// emulator stops: the game closed, reset or another title launched. A
+// "remove" kept in the options file from an earlier run is not acted on: only
+// one chosen while the content is listed is.
+struct RemovableContent {
+    std::string key, label;
+    std::filesystem::path package, header;
+    bool armed;
+};
+static std::vector<RemovableContent> s_removable;
+
+static bool xenia_set_option(const char *key, const char *value) {
+    struct retro_variable var = {key, value};
+    return core_state.environ_cb(RETRO_ENVIRONMENT_SET_VARIABLE, &var);
+}
+
+static void xenia_list_removable(uint32_t title_id, xe::XContentType type,
+                                 const char *kind) {
+    auto *cm = xenia_emulator->kernel_state()->content_manager();
+    char tid[16], dir[40];
+    snprintf(tid, sizeof(tid), "%08X", title_id);
+    for (const auto &d : cm->ListContent(
+             static_cast<uint32_t>(xe::kernel::xam::DummyDeviceId::HDD), 0,
+             title_id, type)) {
+        // content_root/xuid/title_id/content_type/package, as Xenia keeps
+        // what it installs; one found nowhere else is not offered
+        snprintf(dir, sizeof(dir), "%016llX/%08X/%08X",
+                 (unsigned long long)(uint64_t)d.xuid, title_id,
+                 static_cast<uint32_t>(type));
+        std::error_code ec;
+        const std::filesystem::path package =
+            xenia_emulator->content_root() / dir / xe::to_path(d.file_name());
+        if (d.file_name().empty() || !std::filesystem::exists(package, ec))
+            continue;
+        std::string key = std::string("xenia_remove_") + tid + "_" + d.file_name();
+        for (char &ch : key)
+            if (!isalnum((unsigned char)ch) && ch != '_')
+                ch = '_';
+        const char *now = opt_get(key.c_str());
+        // a "remove" left from an earlier run counts only once it is reset
+        const bool stale = now && !strcmp(now, "remove");
+        const bool armed = !stale || xenia_set_option(key.c_str(), "keep");
+        // content_root/xuid/title_id/Headers/content_type/package.header
+        const auto type_dir = package.parent_path();
+        std::filesystem::path header = type_dir.parent_path() / "Headers" /
+                                       type_dir.filename() /
+                                       package.filename().concat(".header");
+        s_removable.push_back({key, std::string("Remove ") + kind + ": " +
+                                         xe::to_utf8(d.display_name()),
+                               package, header, armed});
+    }
+}
+
+// After the emulator has stopped: the packages chosen for removal
+static void xenia_remove_marked_content(void) {
+    for (const auto &r : s_removable) {
+        const char *v = opt_get(r.key.c_str());
+        if (!r.armed || !v || strcmp(v, "remove"))
+            continue;
+        std::error_code ec;
+        std::filesystem::remove_all(r.package, ec);
+        if (ec) {
+            xenia_log(RETRO_LOG_ERROR, "%s: cannot delete it: %s\n",
+                      r.label.c_str(), ec.message().c_str());
+            continue;
+        }
+        std::filesystem::remove(r.header, ec);
+        xenia_log(RETRO_LOG_INFO, "%s: done\n", r.label.c_str());
+        xenia_set_option(r.key.c_str(), "keep");
+    }
+    s_removable.clear();
+}
 static void publish_core_options(void);
 
 // The version in the executable's own file, the disc's: the module in memory
@@ -844,6 +920,9 @@ static void xenia_title_info(void) {
     s_info.emplace_back("DLC", std::to_string(dlc.size()) + " installed");
     for (size_t i = 0; i < dlc.size(); i++)
         s_info.emplace_back("DLC " + std::to_string(i + 1), xe::to_utf8(dlc[i].display_name()));
+    s_removable.clear();
+    xenia_list_removable(info->title_id, xe::XContentType::kInstaller, "title update");
+    xenia_list_removable(info->title_id, xe::XContentType::kMarketplaceContent, "DLC");
     publish_core_options();
     xenia_log(RETRO_LOG_INFO, "%s: %s\n",
               xenia_emulator->title_name().c_str(), text.c_str());
@@ -900,6 +979,20 @@ static void publish_core_options(void) {
         d.values[0] = { "info", s_info[i].second.c_str() };
         d.values[1] = { nullptr, nullptr };
         d.default_value = "info";
+        defs.push_back(d);
+    }
+    for (const auto &r : s_removable) {
+        retro_core_option_v2_definition d{};
+        d.key = r.key.c_str();
+        d.desc = r.label.c_str();
+        d.desc_categorized = r.label.c_str();
+        d.info = "Deletes it from the hard drive when the game is closed, reset "
+                 "or another title is launched from it.";
+        d.category_key = "info";
+        d.values[0] = { "keep", "No" };
+        d.values[1] = { "remove", "When the game closes" };
+        d.values[2] = { nullptr, nullptr };
+        d.default_value = "keep";
         defs.push_back(d);
     }
     defs.push_back({});
@@ -2032,6 +2125,22 @@ static bool xenia_setup_and_launch(const char *path) {
             s_notice = text;
         });
         xenia_emulator->set_disc_request(disc::request);
+        // Disc Control's eject and close open and close the drive's tray
+        // for the dashboard, which starts the disc put in as the console's
+        // does (issue #5); a game's own disc stays where it is
+        disc::set_tray([](bool ejected, const std::string &path) {
+            if (!xenia_emulator || !xenia_emulator->UsesEmulatedDrive())
+                return;
+            auto *smc = xenia_emulator->kernel_state()->smc();
+            if (ejected) {
+                xenia_emulator->EjectDisc();
+                smc->SetTrayState(xe::kernel::X_DVD_TRAY_STATE::OPEN);
+                return;
+            }
+            if (!path.empty() && !xenia_emulator->InsertDisc(xe::to_path(std::string_view(path))))
+                xenia_log(RETRO_LOG_WARN, "Disc Control: %s is not a disc image Xenia takes\n", path.c_str());
+            smc->SetTrayState(xe::kernel::X_DVD_TRAY_STATE::CLOSED);
+        });
         static bool s_patches_listed;
         s_patches_listed = false;
         xe::kernel::before_title_patches =
@@ -2148,6 +2257,7 @@ static void xenia_stop_emulator(void) {
         xenia_emulator->Shutdown();
         xenia_emulator.reset();
     }
+    xenia_remove_marked_content();
     audio_mixer = nullptr;
     lr_input_driver = nullptr;
     lr_graphics = nullptr;
@@ -2604,6 +2714,7 @@ RETRO_API void retro_unload_game(void) {
     if (!gamedb::patches().empty() || !s_info.empty()) {
         gamedb::forget_patches();
         s_info.clear();
+        s_removable.clear();
         publish_core_options();
     }
 }

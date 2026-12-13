@@ -4,6 +4,8 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 
 ## December 2026
 
+- Disc Control opens and closes the emulated drive's tray for the dashboard: with the dashboard running, Eject Disc, Append Disc Image (an ISO or other disc image) and Close Tray put the disc in the drive, and the dashboard starts it as the console's does. A game's own disc is not touched (issue #5).
+- Core options > Title Information has a Remove option for each title update and DLC package of the running game: set to "When the game closes", the package is deleted from content once the emulator stops (the game closed, reset, or another title launched), since Xenia has it open while the game runs (issue #5).
 - A title another title starts (an XBLA game from the dashboard, a game's second executable) and a game's exit to the dashboard are done the way a reset is: the emulator is stopped and the next title launched on RetroArch's thread. Xenia's own in-process relaunch crashed the core while it tore the emulator down, and an exit to the dashboard ended RetroArch (issue #5).
 - The dashboard lists the installed XBLA games: it listed standalone's game library in their place, which the core does not have, so none showed. Title Information's Base Version is the disc's version, read from the game's executable, and no longer the title update's (issue #5).
 - A package loaded with Load Content is installed as standalone's Install Content does it: an XBLA game (once) before it starts, so it is also on the dashboard; a title update or DLC, after which the dashboard starts, or RetroArch says it was installed when there is no dashboard. Loading a title update or DLC used to start it as a game, which crashed (issue #5).

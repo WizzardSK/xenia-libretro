@@ -34,6 +34,11 @@ void resume();
 // Messages for the frontend's screen.
 void set_notice(std::function<void(const std::string&)> notice);
 
+// The drive's tray, when no game waits for a disc: Disc Control's eject
+// (path empty) and close with the disc picked (its path), for a system title
+// such as the dashboard that finds discs in the drive (issue #5).
+void set_tray(std::function<void(bool ejected, const std::string& path)> tray);
+
 // Emulator::DiscRequest: the game asks for disc `disc_number`. The list's
 // disc of that number is put in at once; else, or when the game turned the
 // disc down (an "ERROR:" message), the answer waits for the player to put a

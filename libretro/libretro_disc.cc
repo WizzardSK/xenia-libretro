@@ -30,6 +30,7 @@ std::string s_initial_path;
 // The game's wait for a disc, answered when the tray closes.
 std::function<void(std::filesystem::path)> s_pending;
 std::function<void(const std::string&)> s_notice;
+std::function<void(bool, const std::string&)> s_tray;
 // Between release and resume: the emulator is stopping.
 bool s_closing = false;
 
@@ -51,6 +52,7 @@ std::string current_path_locked() {
 
 bool RETRO_CALLCONV set_eject_state(bool ejected) {
   std::function<void(std::filesystem::path)> answer;
+  std::function<void(bool, const std::string&)> tray;
   std::string path;
   {
     std::lock_guard<std::mutex> lock(s_mutex);
@@ -60,11 +62,18 @@ bool RETRO_CALLCONV set_eject_state(bool ejected) {
       answer = std::move(s_pending);
       s_pending = nullptr;
       path = s_paths[s_index];
+    } else if (!s_pending && !s_closing) {
+      // No game waits: the tray itself, for the dashboard
+      tray = s_tray;
+      if (!ejected && s_index < s_paths.size())
+        path = s_paths[s_index];
     }
   }
   if (answer) {
     notice("Disc " + label_of(path) + " inserted");
     answer(xe::to_path(path));
+  } else if (tray) {
+    tray(ejected, path);
   }
   return true;
 }
@@ -230,6 +239,11 @@ void unload() {
   s_paths.clear();
   s_index = 0;
   s_ejected = false;
+}
+
+void set_tray(std::function<void(bool, const std::string&)> tray) {
+  std::lock_guard<std::mutex> lock(s_mutex);
+  s_tray = std::move(tray);
 }
 
 void set_notice(std::function<void(const std::string&)> notice_fn) {
