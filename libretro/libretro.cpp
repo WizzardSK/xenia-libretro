@@ -1798,7 +1798,12 @@ static void xenia_request_launch(const std::string &path, const std::string &mod
     s_launch_pending.store(true);
 }
 
-static std::string xenia_dashboard_path();
+// The installed dashboard, or empty without the system files
+static std::string xenia_dashboard_path() {
+    const std::string dash = xe::path_to_utf8(xenia_root_dir() / "system" / "flash" / "dash.xex");
+    std::error_code ec;
+    return std::filesystem::exists(xe::to_path(dash), ec) ? dash : std::string();
+}
 
 static void xenia_set_launch_handlers() {
     cvars::in_process_title_relaunch = false;
@@ -2387,12 +2392,6 @@ RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) 
 
 static struct retro_rumble_interface s_rumble = {};
 
-// The installed dashboard, or empty without the system files
-static std::string xenia_dashboard_path() {
-    const std::string dash = xe::path_to_utf8(xenia_root_dir() / "system" / "flash" / "dash.xex");
-    std::error_code ec;
-    return std::filesystem::exists(xe::to_path(dash), ec) ? dash : std::string();
-}
 
 // A launch a title asked for (xenia_set_launch_handlers), as a reset does it
 static void xenia_do_pending_launch() {
