@@ -89,6 +89,8 @@ DECLARE_bool(scribble_heap);
 DECLARE_int32(scribble_heap_value);
 DECLARE_bool(disable_context_promotion);
 DECLARE_bool(dashboard_game_library);
+DECLARE_bool(in_process_title_relaunch);
+DECLARE_string(launch_module);
 #ifdef _WIN32
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
 #endif
@@ -104,6 +106,8 @@ DECLARE_bool(dashboard_game_library);
 #include "xenia/base/memory.h"
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/guest_scheduler.h"
+#include "xenia/kernel/xthread.h"
 #include "xenia/kernel/xam/achievement_manager.h"
 #include "xenia/kernel/xam/xam_ui.h"
 #include "xenia/kernel/xam/content_manager.h"
@@ -1763,6 +1767,69 @@ static LoadedPackage xenia_install_loaded_package(const std::filesystem::path &f
     return game ? LoadedPackage::kGame : LoadedPackage::kAddOn;
 }
 
+// A title another title starts (XamLoaderLaunchTitle: an XBLA game from the
+// dashboard, a game's own second executable) or an exit to the dashboard,
+// done the way a reset is (retro_run): the emulator is stopped and the next
+// title launched on RetroArch's thread. Xenia's in-process relaunch tears
+// the emulator down on a thread of its own, which crashed the core in
+// Emulator::Shutdown (issue #5), and its fallback ends the process,
+// RetroArch with it. The guest thread that asked waits, parked, until the
+// emulator is stopped.
+static std::mutex s_launch_mutex;
+static std::string s_launch_path;          // what to launch; empty: nothing
+static std::string s_launch_module;
+static std::atomic<bool> s_launch_pending{false};
+
+static void xenia_park_guest_thread() {
+    auto *thread = xe::kernel::XThread::GetCurrentThread();
+    if (thread)
+        thread->Suspend(nullptr);
+    // SpinYield parks a fiber; a host sleep would stall its dispatch thread
+    while (true)
+        xe::kernel::GuestScheduler::SpinYield(std::chrono::seconds(1));
+}
+
+static void xenia_request_launch(const std::string &path, const std::string &module) {
+    {
+        std::lock_guard<std::mutex> lock(s_launch_mutex);
+        s_launch_path = path;
+        s_launch_module = module;
+    }
+    s_launch_pending.store(true);
+}
+
+static std::string xenia_dashboard_path();
+
+static void xenia_set_launch_handlers() {
+    cvars::in_process_title_relaunch = false;
+    xenia_emulator->set_on_launch_new_title(
+        [](const std::string &host_path, const std::string &launch_module,
+           uint32_t, const std::string &, const std::string &,
+           const std::string &) {
+            // host_path is the executable, or the executable inside an
+            // installed package ("<package>/default.xex"): the package itself
+            // is launched then
+            namespace fs = std::filesystem;
+            fs::path p = xe::to_path(std::string_view(host_path));
+            std::error_code ec;
+            std::string target = host_path;
+            if (!fs::exists(p, ec) && fs::is_regular_file(p.parent_path(), ec))
+                target = xe::path_to_utf8(p.parent_path());
+            xenia_log(RETRO_LOG_INFO, "Title launch: %s\n", target.c_str());
+            xenia_request_launch(target, launch_module);
+            xenia_park_guest_thread();
+        });
+    auto to_dashboard = []() {
+        const std::string dash = xenia_dashboard_path();
+        if (dash.empty())
+            return false;
+        xenia_log(RETRO_LOG_INFO, "Exit to the dashboard\n");
+        xenia_request_launch(dash, std::string());
+        return true;   // the guest thread waits (HandOffToHostUI)
+    };
+    xenia_emulator->set_on_exit_to_dashboard(to_dashboard);
+}
+
 static bool xenia_setup_and_launch(const char *path) {
     try {
         namespace fs = std::filesystem;
@@ -1831,6 +1898,7 @@ static bool xenia_setup_and_launch(const char *path) {
 
         xenia_emulator = std::make_unique<xe::Emulator>(
             cmdline, storage, content, cache);
+        xenia_set_launch_handlers();
 
         xe::X_STATUS status = xenia_emulator->Setup(
             /*display_window=*/nullptr,
@@ -2319,6 +2387,42 @@ RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) 
 
 static struct retro_rumble_interface s_rumble = {};
 
+// The installed dashboard, or empty without the system files
+static std::string xenia_dashboard_path() {
+    const std::string dash = xe::path_to_utf8(xenia_root_dir() / "system" / "flash" / "dash.xex");
+    std::error_code ec;
+    return std::filesystem::exists(xe::to_path(dash), ec) ? dash : std::string();
+}
+
+// A launch a title asked for (xenia_set_launch_handlers), as a reset does it
+static void xenia_do_pending_launch() {
+    std::string path, module;
+    {
+        std::lock_guard<std::mutex> lock(s_launch_mutex);
+        path.swap(s_launch_path);
+        module.swap(s_launch_module);
+    }
+    s_launch_pending.store(false);
+    if (path.empty() || !xenia_emulator)
+        return;
+    xenia_log(RETRO_LOG_INFO, "Launching %s for the title\n", path.c_str());
+    snprintf(core_state.game_path, sizeof(core_state.game_path), "%s", path.c_str());
+    core_state.title_id = gamedb::title_id_of(xe::to_path(std::string_view(core_state.game_path)));
+    disc::release();
+    xenia_stop_emulator();
+    disc::resume();
+    cvars::launch_module = module;
+    bool ok = xenia_setup_and_launch(core_state.game_path);
+    cvars::launch_module.clear();
+    if (ok) {
+        if (lr_input_driver && s_rumble.set_rumble_state)
+            lr_input_driver->SetRumbleCallback(s_rumble.set_rumble_state);
+        pause_watchdog_start();
+    } else {
+        xenia_log(RETRO_LOG_ERROR, "Launching %s failed\n", path.c_str());
+    }
+}
+
 RETRO_API bool retro_load_game(const struct retro_game_info *info) {
     // Without content (Start Core): the dashboard of the system files, as
     // standalone's Start Dashboard (system/Xenia-Edge/system/flash/dash.xex,
@@ -2594,6 +2698,8 @@ static void run_stats_end(std::chrono::steady_clock::time_point run_start, doubl
 }
 
 RETRO_API void retro_run(void) {
+    if (s_launch_pending.load())
+        xenia_do_pending_launch();
     {
         std::string notice;
         {
