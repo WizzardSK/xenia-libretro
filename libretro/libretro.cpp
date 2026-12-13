@@ -764,14 +764,14 @@ static std::string xenia_version_string(uint32_t value) {
 // What standalone shows of the title (issue #5): its Title ID, Media ID and
 // version, with the title update's over the disc's, and the DLC installed
 // for it. Logged, and shown by RetroArch at the start.
-// The running title's information, as rows of the Title Information category
+// The running title's information, as rows of the Content category
 // of the core options (issue #5): published with the options once the title
 // is loaded, and gone after it is unloaded. Each row is an option with one
 // value, the information itself.
 static std::vector<std::pair<std::string, std::string>> s_info;
 
 // The running title's DLC and title updates, each with an option of the
-// Title Information category that removes it from the hard drive (issue #5).
+// Content category that removes it from the hard drive (issue #5).
 // Xenia has a package open while the title runs, so it goes when the
 // emulator stops: the game closed, reset or another title launched. A
 // "remove" kept in the options file from an earlier run is not acted on: only
@@ -986,11 +986,10 @@ static void publish_core_options(void) {
         d.key = r.key.c_str();
         d.desc = r.label.c_str();
         d.desc_categorized = r.label.c_str();
-        d.info = "Deletes it from the hard drive when the game is closed, reset "
-                 "or another title is launched from it.";
+        d.info = "Deletes this content from the hard drive when the title is closed.";
         d.category_key = "info";
         d.values[0] = { "keep", "No" };
-        d.values[1] = { "remove", "When the game closes" };
+        d.values[1] = { "remove", "When the title is closed" };
         d.values[2] = { nullptr, nullptr };
         d.default_value = "keep";
         defs.push_back(d);

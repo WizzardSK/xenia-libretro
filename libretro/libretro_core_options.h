@@ -119,8 +119,8 @@ struct retro_core_option_v2_category option_cats_us[] = {
       "Per-game hacks, memory, cache/scratch mounts." },
     { "patches", "Patch Manager",
       "The game's patches from Xenia Edge's game-patches, for this version of it. A change applies at the next boot." },
-    { "info", "Title Information",
-      "The running game's Title ID, Media ID, version, title update and DLC, and the removal of its title updates and DLC." },
+    { "info", "Content",
+      "Provides information and management of the base title and any added downloadable content (DLC) and title updates." },
     { NULL, NULL, NULL }
 };
 
