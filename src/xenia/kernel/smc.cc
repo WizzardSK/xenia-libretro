@@ -64,6 +64,8 @@ void SystemManagementController::MoveTray(bool open) {
   // A game keeps its disc.
   if (open && kernel_state()->emulator()->UsesEmulatedDrive()) {
     kernel_state()->emulator()->ChangeDisc();
+  } else if (!open) {
+    kernel_state()->emulator()->CancelDiscPick();
   }
 }
 

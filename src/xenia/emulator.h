@@ -578,6 +578,21 @@ class Emulator {
   // leaves it empty.
   using DiscPicker = std::function<std::filesystem::path()>;
   void set_disc_picker(DiscPicker picker) { disc_picker_ = std::move(picker); }
+  // Without a window (the libretro core): told that the tray opened for a
+  // disc, which stays open until FinishDiscPick puts one in, or the title
+  // closes the tray itself.
+  void set_disc_pick_begun(std::function<void()> begun) {
+    disc_pick_begun_ = std::move(begun);
+  }
+  // Puts the disc at |path| in the drive (none when empty) and closes the
+  // tray, ending the pick ChangeDisc began.
+  void FinishDiscPick(const std::filesystem::path& path);
+  // The title closed the tray during a pick that waits on the frontend.
+  void CancelDiscPick() {
+    if (disc_pick_begun_) {
+      picking_disc_ = false;
+    }
+  }
 
   void WaitUntilExit();
 
@@ -700,6 +715,7 @@ class Emulator {
   mutable std::mutex inserted_disc_mutex_;
   std::optional<InsertedDisc> inserted_disc_;
   DiscPicker disc_picker_;
+  std::function<void()> disc_pick_begun_;
   std::atomic<bool> picking_disc_{false};
   // Set by the UI, cleared by whichever thread launches.
   mutable std::mutex running_xbe_mutex_;

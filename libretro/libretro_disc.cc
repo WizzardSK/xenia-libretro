@@ -246,6 +246,14 @@ void set_tray(std::function<void(bool, const std::string&)> tray) {
   s_tray = std::move(tray);
 }
 
+void tray_opened() {
+  {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    s_ejected = true;
+  }
+  notice("Tray open - pick a disc in Disc Control (Load New Disc), then Insert Disc");
+}
+
 void set_notice(std::function<void(const std::string&)> notice_fn) {
   std::lock_guard<std::mutex> lock(s_mutex);
   s_notice = std::move(notice_fn);

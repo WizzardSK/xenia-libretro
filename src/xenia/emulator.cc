@@ -928,6 +928,11 @@ void Emulator::ChangeDisc() {
     return;
   }
   EjectDisc();
+  // No window to pick in: the tray stays open for the frontend's pick.
+  if (disc_pick_begun_ && !display_window_) {
+    disc_pick_begun_();
+    return;
+  }
   // The title runs on while the app picks, so it sees the drive go empty
   // between the two discs.
   const uint64_t launch = relaunch_requests_.load();
@@ -954,6 +959,14 @@ void Emulator::ChangeDisc() {
           })) {
     close_tray();
   }
+}
+
+void Emulator::FinishDiscPick(const std::filesystem::path& path) {
+  if (!path.empty()) {
+    InsertDisc(path);
+  }
+  kernel_state_->smc()->SetTrayState(X_DVD_TRAY_STATE::CLOSED);
+  picking_disc_ = false;
 }
 
 void Emulator::EjectDisc() {

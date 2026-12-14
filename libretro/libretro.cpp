@@ -2130,16 +2130,16 @@ static bool xenia_setup_and_launch(const char *path) {
         disc::set_tray([](bool ejected, const std::string &path) {
             if (!xenia_emulator || !xenia_emulator->UsesEmulatedDrive())
                 return;
-            auto *smc = xenia_emulator->kernel_state()->smc();
+            // Opened as the title's own Open Tray does, so the title sees
+            // the tray it waits on close with the disc in it
             if (ejected) {
-                xenia_emulator->EjectDisc();
-                smc->SetTrayState(::X_DVD_TRAY_STATE::OPEN);
+                xenia_emulator->kernel_state()->smc()->MoveTray(true);
                 return;
             }
-            if (!path.empty() && !xenia_emulator->InsertDisc(xe::to_path(std::string_view(path))))
-                xenia_log(RETRO_LOG_WARN, "Disc Control: %s is not a disc image Xenia takes\n", path.c_str());
-            smc->SetTrayState(::X_DVD_TRAY_STATE::CLOSED);
+            xenia_emulator->FinishDiscPick(xe::to_path(std::string_view(path)));
         });
+        // The dashboard's own Open Tray: the tray stays open for Disc Control
+        xenia_emulator->set_disc_pick_begun([]() { disc::tray_opened(); });
         static bool s_patches_listed;
         s_patches_listed = false;
         xe::kernel::before_title_patches =
