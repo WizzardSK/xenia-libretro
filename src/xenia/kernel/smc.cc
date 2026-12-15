@@ -54,12 +54,15 @@ SystemManagementController::SystemManagementController()
 SystemManagementController::~SystemManagementController() {};
 
 void SystemManagementController::SetTrayState(X_DVD_TRAY_STATE state) {
+  XELOGI("SMC: tray state {} (was {})", static_cast<int>(state),
+         static_cast<int>(dvd_tray_state_));
   dvd_tray_state_ = state;
   kernel_state()->BroadcastNotification(kXNotificationSystemTrayStateChanged,
                                         static_cast<uint8_t>(state));
 }
 
 void SystemManagementController::MoveTray(bool open) {
+  XELOGI("SMC: the title moves the tray {}", open ? "open" : "closed");
   SetTrayState(open ? X_DVD_TRAY_STATE::OPEN : X_DVD_TRAY_STATE::CLOSED);
   // A game keeps its disc.
   if (open && kernel_state()->emulator()->UsesEmulatedDrive()) {

@@ -685,6 +685,13 @@ void LaunchTitle(std::string path, std::string_view d_drive_path,
 
   auto& loader_data = xam->loader_data();
   loader_data.launch_flags = flags;
+  {
+    const auto disc = kernel_state()->emulator()->inserted_disc();
+    XELOGI("XamLoaderLaunchTitle: path '{}', D: '{}', flags {:X}, disc in the "
+           "drive {}",
+           path, d_drive_path, flags,
+           disc ? fmt::format("{:08X}", disc->title_id) : std::string("none"));
+  }
 
   // Flag 4 exits to the dashboard for a path rooted at a device. Flag 2 boots
   // the disc in the tray in place of the path, and exits to the dashboard too

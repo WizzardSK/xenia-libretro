@@ -1069,7 +1069,14 @@ dword_result_t XamSwapDisc_entry(
 DECLARE_XAM_EXPORT1(XamSwapDisc, kContent, kSketchy);
 
 dword_result_t XamLoaderGetDvdTrayState_entry() {
-  return static_cast<uint8_t>(kernel_state()->smc()->GetTrayState());
+  // Logged when it differs from the last answer, not at every poll
+  static int last = -1;
+  const int state = static_cast<uint8_t>(kernel_state()->smc()->GetTrayState());
+  if (state != last) {
+    XELOGI("XamLoaderGetDvdTrayState: {}", state);
+    last = state;
+  }
+  return state;
 }
 DECLARE_XAM_EXPORT1(XamLoaderGetDvdTrayState, kNone, kImplemented);
 
