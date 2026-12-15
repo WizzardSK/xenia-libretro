@@ -55,7 +55,7 @@ SystemManagementController::~SystemManagementController() {};
 
 void SystemManagementController::SetTrayState(X_DVD_TRAY_STATE state) {
   XELOGI("SMC: tray state {} (was {})", static_cast<int>(state),
-         static_cast<int>(dvd_tray_state_));
+         static_cast<int>(dvd_tray_state_.load()));
   dvd_tray_state_ = state;
   kernel_state()->BroadcastNotification(kXNotificationSystemTrayStateChanged,
                                         static_cast<uint8_t>(state));
