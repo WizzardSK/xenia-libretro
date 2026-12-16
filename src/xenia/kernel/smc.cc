@@ -57,8 +57,20 @@ void SystemManagementController::SetTrayState(X_DVD_TRAY_STATE state) {
   XELOGI("SMC: tray state {} (was {})", static_cast<int>(state),
          static_cast<int>(dvd_tray_state_.load()));
   dvd_tray_state_ = state;
+  // XAM tells listeners what is in the drive, not where the tray is
+  uint32_t media = X_DVD_DISC_STATE::XBOX_360_GAME_DISC;
+  auto* emulator = kernel_state()->emulator();
+  if (state != X_DVD_TRAY_STATE::CLOSED) {
+    media = X_DVD_DISC_STATE::NO_DISC;
+  } else if (emulator->UsesEmulatedDrive()) {
+    const auto disc = emulator->inserted_disc();
+    media = !disc                 ? X_DVD_DISC_STATE::NO_DISC
+            : disc->xbox_original ? X_DVD_DISC_STATE::XBOX_GAME_DISC
+                                  : X_DVD_DISC_STATE::XBOX_360_GAME_DISC;
+  }
+  XELOGI("SMC: media {} announced", media);
   kernel_state()->BroadcastNotification(kXNotificationSystemTrayStateChanged,
-                                        static_cast<uint8_t>(state));
+                                        media);
 }
 
 void SystemManagementController::MoveTray(bool open) {
