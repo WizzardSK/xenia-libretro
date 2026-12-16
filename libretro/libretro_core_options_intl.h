@@ -23881,31 +23881,31 @@ struct retro_core_options_v2 options_ja = {
 
 /* RETRO_LANGUAGE_KO */
 
-#define CATEGORY_GRAPHICS_LABEL_KO NULL
-#define CATEGORY_GRAPHICS_INFO_0_KO NULL
-#define CATEGORY_VIDEO_LABEL_KO NULL
-#define CATEGORY_VIDEO_INFO_0_KO NULL
-#define CATEGORY_AUDIO_LABEL_KO NULL
-#define CATEGORY_AUDIO_INFO_0_KO NULL
-#define CATEGORY_EMULATION_LABEL_KO NULL
-#define CATEGORY_EMULATION_INFO_0_KO NULL
-#define CATEGORY_COMPATIBILITY_LABEL_KO NULL
-#define CATEGORY_COMPATIBILITY_INFO_0_KO NULL
-#define CATEGORY_PATCHES_LABEL_KO NULL
-#define CATEGORY_PATCHES_INFO_0_KO NULL
-#define XENIA_GRAPHICS_API_LABEL_KO NULL
-#define XENIA_GRAPHICS_API_INFO_0_KO NULL
+#define CATEGORY_GRAPHICS_LABEL_KO "그래픽 설정"
+#define CATEGORY_GRAPHICS_INFO_0_KO "GPU 백엔드, 해상도 배율, 렌더 타겟 경로, 필터링 등을 설정합니다."
+#define CATEGORY_VIDEO_LABEL_KO "비디오 설정"
+#define CATEGORY_VIDEO_INFO_0_KO "디스플레이 해상도, 화면비, 비디오 표준, 감마 등을 설정합니다."
+#define CATEGORY_AUDIO_LABEL_KO "오디오 설정"
+#define CATEGORY_AUDIO_INFO_0_KO "오디오 출력, XMA 디코더, 음악 플레이어 등을 설정합니다."
+#define CATEGORY_EMULATION_LABEL_KO "에뮬레이션 설정"
+#define CATEGORY_EMULATION_INFO_0_KO "속도, 언어, 국가, 라이선스, 패치, 로그 수준 등을 설정합니다."
+#define CATEGORY_COMPATIBILITY_LABEL_KO "호환성 설정"
+#define CATEGORY_COMPATIBILITY_INFO_0_KO "게임별 핵, 메모리, 캐시/스크래치 마운트 등을 설정합니다."
+#define CATEGORY_PATCHES_LABEL_KO "패치 매니저"
+#define CATEGORY_PATCHES_INFO_0_KO "Xenia Edge의 game-patches에서 제공하는, 이 버전의 게임을 위한 패치입니다. 변경 사항은 다음 부팅 시 적용됩니다."
+#define XENIA_GRAPHICS_API_LABEL_KO "그래픽 API (재시작 필요)"
+#define XENIA_GRAPHICS_API_INFO_0_KO "Xenia가 Xbox 360의 GPU를 에뮬레이트하는 데 사용할 GPU 백엔드입니다. 코어는 이 GPU 컨텍스트를 RetroArch에 요청할 것입니다. RetroArch는 관련 설정이 활성화되어 있을 경우(설정 > 비디오 > 출력), 비디오 드라이버를 요청에 맞춰 변경합니다. 콘텐츠를 다시 불러올 때 적용됩니다."
 #define OPTION_VAL_VULKAN_KO NULL
 #define OPTION_VAL_D3D12_KO NULL
-#define XENIA_RENDER_TARGET_PATH_LABEL_KO NULL
-#define XENIA_RENDER_TARGET_PATH_LABEL_CAT_KO NULL
-#define XENIA_RENDER_TARGET_PATH_INFO_0_KO NULL
+#define XENIA_RENDER_TARGET_PATH_LABEL_KO "렌더 타겟 경로 (재시작)"
+#define XENIA_RENDER_TARGET_PATH_LABEL_CAT_KO "RT 경로 (Restart)"
+#define XENIA_RENDER_TARGET_PATH_INFO_0_KO "렌더 타겟의 에뮬레이션 모드를 선택합니다.\n성능: 호스트에서 타겟을 고정 기능 블렌딩을 사용하여 렌더합니다.\n정확: 픽셀 셰이더 인터락 / 래스터라이저 정렬된 뷰를 사용합니다."
 #define OPTION_VAL_PERFORMANCE_KO "성능"
-#define OPTION_VAL_ACCURACY_KO NULL
-#define XENIA_DRAW_RESOLUTION_SCALE_LABEL_KO NULL
-#define XENIA_DRAW_RESOLUTION_SCALE_LABEL_CAT_KO NULL
-#define XENIA_DRAW_RESOLUTION_SCALE_INFO_0_KO NULL
-#define OPTION_VAL_1_KO NULL
+#define OPTION_VAL_ACCURACY_KO "정확"
+#define XENIA_DRAW_RESOLUTION_SCALE_LABEL_KO "그림 해상도 배율 (재시작 필요)"
+#define XENIA_DRAW_RESOLUTION_SCALE_LABEL_CAT_KO "해상도 배율 (재시작 필요)"
+#define XENIA_DRAW_RESOLUTION_SCALE_INFO_0_KO "내부 렌더링 해상도의 배율을 설정합니다. 값이 높아질수록 이미지 품질이 좋아지지만 더 많은 GPU 연산이 필요합니다. 재시작이 필요합니다."
+#define OPTION_VAL_1_KO "1x (네이티브 720p)"
 #define OPTION_VAL_2_KO NULL
 #define OPTION_VAL_3_KO NULL
 #define OPTION_VAL_4_KO NULL
@@ -23914,43 +23914,43 @@ struct retro_core_options_v2 options_ja = {
 #define OPTION_VAL_7_KO NULL
 #define OPTION_VAL_8_KO NULL
 #define XENIA_ANISOTROPIC_FILTERING_LABEL_KO "비등방성 필터링"
-#define XENIA_ANISOTROPIC_FILTERING_LABEL_CAT_KO NULL
-#define XENIA_ANISOTROPIC_FILTERING_INFO_0_KO NULL
-#define OPTION_VAL_1_XENIA_ANISOTROPIC_FILTERING_KO NULL
+#define XENIA_ANISOTROPIC_FILTERING_LABEL_CAT_KO "비등방성"
+#define XENIA_ANISOTROPIC_FILTERING_INFO_0_KO "모든 텍스쳐의 비등방성 필터링 수준을 오버라이드합니다. '기본값'은 게임의 자체 설정을 사용합니다."
+#define OPTION_VAL_1_XENIA_ANISOTROPIC_FILTERING_KO "기본값 (게임)"
 #define OPTION_VAL_1_XENIA_ANISOTROPIC_FILTERING_0_KO NULL
 #define OPTION_VAL_4_XENIA_ANISOTROPIC_FILTERING_KO NULL
-#define XENIA_ASYNC_SHADER_COMPILATION_LABEL_KO NULL
-#define XENIA_ASYNC_SHADER_COMPILATION_LABEL_CAT_KO NULL
-#define XENIA_ASYNC_SHADER_COMPILATION_INFO_0_KO NULL
-#define XENIA_READBACK_RESOLVE_LABEL_KO NULL
-#define XENIA_READBACK_RESOLVE_LABEL_CAT_KO NULL
-#define XENIA_READBACK_RESOLVE_INFO_0_KO NULL
-#define XENIA_STORE_SHADERS_LABEL_KO NULL
-#define XENIA_STORE_SHADERS_LABEL_CAT_KO NULL
-#define XENIA_STORE_SHADERS_INFO_0_KO NULL
-#define XENIA_HALF_PIXEL_OFFSET_LABEL_KO NULL
-#define XENIA_HALF_PIXEL_OFFSET_LABEL_CAT_KO NULL
-#define XENIA_HALF_PIXEL_OFFSET_INFO_0_KO NULL
-#define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_LABEL_KO NULL
-#define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_LABEL_CAT_KO NULL
-#define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_INFO_0_KO NULL
-#define XENIA_DISPLAY_REFRESH_LABEL_KO NULL
-#define XENIA_DISPLAY_REFRESH_LABEL_CAT_KO NULL
-#define XENIA_DISPLAY_REFRESH_INFO_0_KO NULL
+#define XENIA_ASYNC_SHADER_COMPILATION_LABEL_KO "비동기 셰이더 컴파일"
+#define XENIA_ASYNC_SHADER_COMPILATION_LABEL_CAT_KO "비동기 셰이더"
+#define XENIA_ASYNC_SHADER_COMPILATION_INFO_0_KO "셰이더 컴파일을 백그라운드 스레드에서 수행합니다. 버벅임을 줄이지만 잠깐동안 잘못된 렌더링이 표시될 수 있습니다."
+#define XENIA_READBACK_RESOLVE_LABEL_KO "다시 읽기 대응"
+#define XENIA_READBACK_RESOLVE_LABEL_CAT_KO "다시 읽기"
+#define XENIA_READBACK_RESOLVE_INFO_0_KO "텍스쳐에 렌더링된 출력 결과를 CPU가 읽으려 할 경우 다시 게스트 RAM으로 복사합니다. 비활성화 시 렌더 결과를 다시 읽는 게임이 오작동합니다."
+#define XENIA_STORE_SHADERS_LABEL_KO "셰이더 보존 (재시작 필요)"
+#define XENIA_STORE_SHADERS_LABEL_CAT_KO "셰이더 캐시 (재시작 필요)"
+#define XENIA_STORE_SHADERS_INFO_0_KO "컴파일한 셰이더를 영구 보존하여 다음 실행 시 컴파일로 인한 버벅임을 없앱니다."
+#define XENIA_HALF_PIXEL_OFFSET_LABEL_KO "하프 픽셀 오프셋"
+#define XENIA_HALF_PIXEL_OFFSET_LABEL_CAT_KO "하프 픽셀"
+#define XENIA_HALF_PIXEL_OFFSET_INFO_0_KO "D3D9 스타일의 하프 픽셀 오프셋을 활성화합니다. 대부분의 게임에서 켜야 합니다. 렌더링이 한 쪽으로 치우치거나 흐리게 나올 경우 비활성화하십시오."
+#define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_LABEL_KO "잘못된 상수 읽기 허용"
+#define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_LABEL_CAT_KO "잘못된 읽기"
+#define XENIA_GPU_ALLOW_INVALID_FETCH_CONSTANTS_INFO_0_KO "텍스쳐/버텍스 상수를 잘못된 타입으로 읽는 것을 허용합니다. 일부 게임의 크래시 문제를 해결하지만 일반적으로 위험합니다."
+#define XENIA_DISPLAY_REFRESH_LABEL_KO "디스플레이 주사율 에뮬레이트"
+#define XENIA_DISPLAY_REFRESH_LABEL_CAT_KO "디스플레이 주사율"
+#define XENIA_DISPLAY_REFRESH_INFO_0_KO "에뮬레이트되는 기기가 연결되어 있다고 생각하는 TV의 주사율을 설정합니다. NTSC(60Hz)는 콘솔의 기본값입니다. PAL(50Hz)은 PAL TV를 위한 것으로, 게임이 50FPS로 실행됩니다. 프레임 레이트 제한 해제 설정이 이 설정을 덮어씁니다."
 #define OPTION_VAL_60_KO NULL
 #define OPTION_VAL_50_KO NULL
-#define XENIA_WAIT_FOR_FRAME_LABEL_KO NULL
-#define XENIA_WAIT_FOR_FRAME_INFO_0_KO NULL
-#define XENIA_UNLOCK_FRAMERATE_LABEL_KO NULL
-#define XENIA_UNLOCK_FRAMERATE_INFO_0_KO NULL
-#define OPTION_VAL_ENABLED_KO NULL
-#define OPTION_VAL_30TO60_KO NULL
+#define XENIA_WAIT_FOR_FRAME_LABEL_KO "[Libretro] 프레임 대기"
+#define XENIA_WAIT_FOR_FRAME_INFO_0_KO "1프레임의 인풋 렉을 없애지만 게임에 버벅임이 발생할 수 있습니다. 강력한 하드웨어에서 구동하거나 가벼운 게임을 구동할 때 권장합니다."
+#define XENIA_UNLOCK_FRAMERATE_LABEL_KO "프레임 레이트 제한 해제"
+#define XENIA_UNLOCK_FRAMERATE_INFO_0_KO "로직이 프레임 레이트와 분리되어 있는 게임에서만 사용하십시오. 분리되어 있지 않은 게임은 너무 빠르게 실행될 것입니다. 30 fps를 60으로: RetroArch의 한 프레임 당 두 번의 vblank를 수행합니다. 60 fps를 120으로: 코어를 초당 120 프레임으로 실행합니다. (RetroArch와 디스플레이를 적절하게 설정해야 합니다) 30 fps: 게임은 60 vblank를 보지만, 코어는 RetroArch에 30 fps를 보고합니다. 30 fps로 실행되는 게임을 실행하거나 60 fps 게임을 30 fps로 실행하고자 할 때 유용합니다. 제한 없음: 최대한 빠르게 vblank를 수행합니다. 지정 게임에 한해: 게임이 system/Xenia-Edge/xenia_framerate_unlock.txt 파일에 기록되어 있는 경우, 해당 프레임 레이트를 사용합니다. 게임 실행 중에 변경 가능합니다."
+#define OPTION_VAL_ENABLED_KO "지정 게임에 한해"
+#define OPTION_VAL_30TO60_KO "30 fps를 60으로"
 #define OPTION_VAL_30_KO NULL
-#define OPTION_VAL_120_KO NULL
-#define OPTION_VAL_UNCAPPED_KO NULL
-#define XENIA_INTERNAL_DISPLAY_RESOLUTION_LABEL_KO NULL
-#define XENIA_INTERNAL_DISPLAY_RESOLUTION_LABEL_CAT_KO NULL
-#define XENIA_INTERNAL_DISPLAY_RESOLUTION_INFO_0_KO NULL
+#define OPTION_VAL_120_KO "60 fps를 120으로"
+#define OPTION_VAL_UNCAPPED_KO "제한 없음"
+#define XENIA_INTERNAL_DISPLAY_RESOLUTION_LABEL_KO "내부 디스플레이 해상도 (재시작 필요)"
+#define XENIA_INTERNAL_DISPLAY_RESOLUTION_LABEL_CAT_KO "디스플레이 해상도 (재시작 필요)"
+#define XENIA_INTERNAL_DISPLAY_RESOLUTION_INFO_0_KO "여러 해상도를 지원하는 게임을 특정한 해상도로 렌더링합니다. 지원되지 않는 게임도 있습니다."
 #define OPTION_VAL_0_KO NULL
 #define OPTION_VAL_1_XENIA_INTERNAL_DISPLAY_RESOLUTION_KO NULL
 #define OPTION_VAL_2_XENIA_INTERNAL_DISPLAY_RESOLUTION_KO NULL
@@ -23959,7 +23959,7 @@ struct retro_core_options_v2 options_ja = {
 #define OPTION_VAL_5_XENIA_INTERNAL_DISPLAY_RESOLUTION_KO NULL
 #define OPTION_VAL_6_XENIA_INTERNAL_DISPLAY_RESOLUTION_KO NULL
 #define OPTION_VAL_7_XENIA_INTERNAL_DISPLAY_RESOLUTION_KO NULL
-#define OPTION_VAL_8_XENIA_INTERNAL_DISPLAY_RESOLUTION_KO NULL
+#define OPTION_VAL_8_XENIA_INTERNAL_DISPLAY_RESOLUTION_KO "1280x720 (기본값)"
 #define OPTION_VAL_9_KO NULL
 #define OPTION_VAL_10_KO NULL
 #define OPTION_VAL_11_KO NULL
@@ -23967,54 +23967,54 @@ struct retro_core_options_v2 options_ja = {
 #define OPTION_VAL_13_KO NULL
 #define OPTION_VAL_14_KO NULL
 #define OPTION_VAL_15_KO NULL
-#define XENIA_WIDESCREEN_LABEL_KO NULL
-#define XENIA_WIDESCREEN_INFO_0_KO NULL
-#define OPTION_VAL_ENABLED_XENIA_WIDESCREEN_KO NULL
+#define XENIA_WIDESCREEN_LABEL_KO "화면비 (재시작 필요)"
+#define XENIA_WIDESCREEN_INFO_0_KO "콘솔이 사용하도록 설정된, 그리고 화면 표시에 사용될 화면비를 설정합니다. Xbox 360 게임 중에서는 일부만이 네이티브 4:3 출력을 지원합니다."
+#define OPTION_VAL_ENABLED_XENIA_WIDESCREEN_KO "16:9 (기본값)"
 #define OPTION_VAL_DISABLED_KO NULL
-#define XENIA_VIDEO_STANDARD_LABEL_KO NULL
-#define XENIA_VIDEO_STANDARD_LABEL_CAT_KO NULL
-#define XENIA_VIDEO_STANDARD_INFO_0_KO NULL
+#define XENIA_VIDEO_STANDARD_LABEL_KO "비디오 표준 (재시작 필요)"
+#define XENIA_VIDEO_STANDARD_LABEL_CAT_KO "신호 (재시작 필요)"
+#define XENIA_VIDEO_STANDARD_INFO_0_KO "비디오 신호 표준을 선택합니다. 지역 자동 탐지에 영향을 미칩니다."
 #define OPTION_VAL_1_XENIA_VIDEO_STANDARD_KO NULL
 #define OPTION_VAL_2_XENIA_VIDEO_STANDARD_KO "NTSC-J (일본)"
 #define OPTION_VAL_3_XENIA_VIDEO_STANDARD_KO NULL
-#define XENIA_DISPLAY_GAMMA_LABEL_KO NULL
-#define XENIA_DISPLAY_GAMMA_LABEL_CAT_KO NULL
-#define XENIA_DISPLAY_GAMMA_INFO_0_KO NULL
+#define XENIA_DISPLAY_GAMMA_LABEL_KO "디스플레이 감마 (재시작 필요)"
+#define XENIA_DISPLAY_GAMMA_LABEL_CAT_KO "감마 (재시작 필요)"
+#define XENIA_DISPLAY_GAMMA_INFO_0_KO "디스플레이 감마 커브를 선택합니다.\n현대의 디스플레이에 연결된 Xbox 360은 BT.709 (HDTV)와 가장 유사합니다."
 #define OPTION_VAL_0_XENIA_DISPLAY_GAMMA_KO "선형"
 #define OPTION_VAL_1_XENIA_DISPLAY_GAMMA_KO NULL
 #define OPTION_VAL_2_XENIA_DISPLAY_GAMMA_KO NULL
-#define XENIA_AUDIO_ENABLED_LABEL_KO NULL
-#define XENIA_AUDIO_ENABLED_INFO_0_KO NULL
-#define XENIA_AUDIO_CHANNELS_LABEL_KO NULL
-#define XENIA_AUDIO_CHANNELS_INFO_0_KO NULL
+#define XENIA_AUDIO_ENABLED_LABEL_KO "오디오 출력"
+#define XENIA_AUDIO_ENABLED_INFO_0_KO "오디오 프로세싱 및 출력을 활성화 또는 비활성화합니다."
+#define XENIA_AUDIO_CHANNELS_LABEL_KO "오디오 채널 (재시작 필요)"
+#define XENIA_AUDIO_CHANNELS_INFO_0_KO "스테레오: 콘솔의 5.1채널을 두 개의 채널로 줄입니다. 서라운드 5.1: 6개의 채널 모두를 RetroArch에 전달합니다. 스피커 위치에 따른 오디오 출력 레이아웃을 정의하거나 채널을 줄이는 등의 처리는 RetroArch에서 처리됩니다. 멀티 채널 오디오 출력을 지원하는 RetroArch가 필요하며, 지원되지 않는 경우 스테레오로 출력됩니다."
 #define OPTION_VAL_STEREO_KO "스테레오"
-#define OPTION_VAL_5_1_KO NULL
-#define XENIA_XMA_DECODER_LABEL_KO NULL
-#define XENIA_XMA_DECODER_INFO_0_KO NULL
-#define OPTION_VAL_NEW_KO NULL
-#define OPTION_VAL_OLD_KO NULL
-#define OPTION_VAL_MASTER_KO NULL
-#define OPTION_VAL_FAKE_KO NULL
-#define XENIA_DEDICATED_XMA_THREAD_LABEL_KO NULL
-#define XENIA_DEDICATED_XMA_THREAD_LABEL_CAT_KO NULL
-#define XENIA_DEDICATED_XMA_THREAD_INFO_0_KO NULL
-#define XENIA_TITLE_UPDATES_LABEL_KO NULL
-#define XENIA_TITLE_UPDATES_LABEL_CAT_KO NULL
-#define XENIA_TITLE_UPDATES_INFO_0_KO NULL
-#define XENIA_APPLY_PATCHES_LABEL_KO NULL
-#define XENIA_APPLY_PATCHES_LABEL_CAT_KO NULL
-#define XENIA_APPLY_PATCHES_INFO_0_KO NULL
-#define XENIA_DIALOG_NOTIFICATIONS_LABEL_KO NULL
-#define XENIA_DIALOG_NOTIFICATIONS_INFO_0_KO NULL
-#define XENIA_LICENSE_MASK_LABEL_KO NULL
-#define XENIA_LICENSE_MASK_LABEL_CAT_KO NULL
-#define XENIA_LICENSE_MASK_INFO_0_KO NULL
+#define OPTION_VAL_5_1_KO "서라운드 5.1"
+#define XENIA_XMA_DECODER_LABEL_KO "XMA 디코더 (재시작 필요)"
+#define XENIA_XMA_DECODER_INFO_0_KO "XMA 디코더 구현을 선택합니다. 특정 게임에서 오디오가 올바르게 작동하지 않는다면 다른 옵션을 선택해보십시오."
+#define OPTION_VAL_NEW_KO "신버전 (기본값)"
+#define OPTION_VAL_OLD_KO "구버전"
+#define OPTION_VAL_MASTER_KO "최신"
+#define OPTION_VAL_FAKE_KO "가짜 (음소거)"
+#define XENIA_DEDICATED_XMA_THREAD_LABEL_KO "전용 XMA 스레드 (재시작 필요)"
+#define XENIA_DEDICATED_XMA_THREAD_LABEL_CAT_KO "XMA 스레드 (재시작 필요)"
+#define XENIA_DEDICATED_XMA_THREAD_INFO_0_KO "XMA 오디오 디코딩에 전용 스레드를 할당합니다. 오디오 성능이 향상될 수 있습니다."
+#define XENIA_TITLE_UPDATES_LABEL_KO "타이틀 업데이트 적용 (재시작 필요)"
+#define XENIA_TITLE_UPDATES_LABEL_CAT_KO "타이틀 업데이트 (재시작 필요)"
+#define XENIA_TITLE_UPDATES_INFO_0_KO "콘텐츠 디렉토리에 존재할 경우 타이틀 업데이트 패치를 적용합니다."
+#define XENIA_APPLY_PATCHES_LABEL_KO "게임 패치 적용 (재시작 필요)"
+#define XENIA_APPLY_PATCHES_LABEL_CAT_KO "패치 (재시작 필요)"
+#define XENIA_APPLY_PATCHES_INFO_0_KO "게임 패치 기능을 활성화합니다."
+#define XENIA_DIALOG_NOTIFICATIONS_LABEL_KO "다이얼로그 알림"
+#define XENIA_DIALOG_NOTIFICATIONS_INFO_0_KO "게임이 여는 시스템 다이얼로그(버튼이 달린 메시지 상자)의 창이 코어에 존재하지 않으므로, 코어가 해당 요청에 응답하고 다이얼로그의 제목과 응답을 알림으로 표시합니다. 비활성화할 경우 알림이 숨겨지지만 다이얼로그 호출은 여전히 응답되며, Xenia의 로그에 해당 다이얼로그가 기록됩니다."
+#define XENIA_LICENSE_MASK_LABEL_KO "라이선스 마스크 (재시작 필요)"
+#define XENIA_LICENSE_MASK_LABEL_CAT_KO "라이선스 (재시작 필요)"
+#define XENIA_LICENSE_MASK_INFO_0_KO "활성화된 콘텐츠(DLC, 풀 버전)에 라이선스 마스크를 적용합니다.\n없음: 라이선스를 없앱니다. 모두: 첫 번째 라이선스를 사용합니다. 전체: 모든 라이선스를 사용합니다."
 #define OPTION_VAL_0_XENIA_LICENSE_MASK_KO "없음"
 #define OPTION_VAL_1_XENIA_LICENSE_MASK_KO "모두"
 #define OPTION_VAL_1_XENIA_LICENSE_MASK_0_KO "전체"
-#define XENIA_USER_LANGUAGE_LABEL_KO NULL
-#define XENIA_USER_LANGUAGE_LABEL_CAT_KO NULL
-#define XENIA_USER_LANGUAGE_INFO_0_KO NULL
+#define XENIA_USER_LANGUAGE_LABEL_KO "사용자 언어 (재시작 필요)"
+#define XENIA_USER_LANGUAGE_LABEL_CAT_KO "언어 (재시작 필요)"
+#define XENIA_USER_LANGUAGE_INFO_0_KO "에뮬레이트되는 콘솔의 언어를 설정합니다."
 #define OPTION_VAL_ENGLISH_KO "영어"
 #define OPTION_VAL_JAPANESE_KO "일본어"
 #define OPTION_VAL_GERMAN_KO "독일어"
@@ -24022,88 +24022,88 @@ struct retro_core_options_v2 options_ja = {
 #define OPTION_VAL_SPANISH_KO "스페인어"
 #define OPTION_VAL_ITALIAN_KO "이탈리아어"
 #define OPTION_VAL_KOREAN_KO "한국어"
-#define OPTION_VAL_TCHINESE_KO NULL
+#define OPTION_VAL_TCHINESE_KO "중국어(번체)"
 #define OPTION_VAL_PORTUGUESE_KO "포르투갈어"
-#define OPTION_VAL_SCHINESE_KO NULL
-#define OPTION_VAL_POLISH_KO NULL
+#define OPTION_VAL_SCHINESE_KO "중국어(간체)"
+#define OPTION_VAL_POLISH_KO "폴란드어"
 #define OPTION_VAL_RUSSIAN_KO "러시아어"
-#define XENIA_USER_COUNTRY_LABEL_KO NULL
-#define XENIA_USER_COUNTRY_LABEL_CAT_KO NULL
-#define XENIA_USER_COUNTRY_INFO_0_KO NULL
-#define OPTION_VAL_UNITED_STATES_KO NULL
-#define OPTION_VAL_GREAT_BRITAIN_KO NULL
+#define XENIA_USER_COUNTRY_LABEL_KO "사용자 국가 (재시작 필요)"
+#define XENIA_USER_COUNTRY_LABEL_CAT_KO "국가 (재시작 필요)"
+#define XENIA_USER_COUNTRY_INFO_0_KO "에뮬레이트되는 콘솔의 국가/지역을 설정합니다."
+#define OPTION_VAL_UNITED_STATES_KO "미국"
+#define OPTION_VAL_GREAT_BRITAIN_KO "영국"
 #define OPTION_VAL_JAPAN_KO "일본"
-#define OPTION_VAL_GERMANY_KO NULL
-#define OPTION_VAL_FRANCE_KO NULL
-#define OPTION_VAL_SPAIN_KO NULL
-#define OPTION_VAL_ITALY_KO NULL
-#define OPTION_VAL_AUSTRALIA_KO NULL
-#define OPTION_VAL_CANADA_KO NULL
-#define OPTION_VAL_BRAZIL_KO NULL
-#define OPTION_VAL_KOREA_KO NULL
-#define OPTION_VAL_CHINA_KO NULL
-#define OPTION_VAL_MEXICO_KO NULL
-#define OPTION_VAL_NETHERLANDS_KO NULL
-#define OPTION_VAL_RUSSIA_KO NULL
-#define OPTION_VAL_SWEDEN_KO NULL
-#define OPTION_VAL_POLAND_KO NULL
-#define OPTION_VAL_PORTUGAL_KO NULL
-#define OPTION_VAL_TAIWAN_KO NULL
-#define OPTION_VAL_HONG_KONG_KO NULL
-#define XENIA_LOG_LEVEL_LABEL_KO NULL
-#define XENIA_LOG_LEVEL_INFO_0_KO NULL
-#define OPTION_VAL_ERROR_KO NULL
+#define OPTION_VAL_GERMANY_KO "독일"
+#define OPTION_VAL_FRANCE_KO "프랑스"
+#define OPTION_VAL_SPAIN_KO "스페인"
+#define OPTION_VAL_ITALY_KO "이탈리아"
+#define OPTION_VAL_AUSTRALIA_KO "호주"
+#define OPTION_VAL_CANADA_KO "캐나다"
+#define OPTION_VAL_BRAZIL_KO "브라질"
+#define OPTION_VAL_KOREA_KO "한국"
+#define OPTION_VAL_CHINA_KO "중국"
+#define OPTION_VAL_MEXICO_KO "멕시코"
+#define OPTION_VAL_NETHERLANDS_KO "네덜란드"
+#define OPTION_VAL_RUSSIA_KO "러시아"
+#define OPTION_VAL_SWEDEN_KO "스웨덴"
+#define OPTION_VAL_POLAND_KO "폴란드"
+#define OPTION_VAL_PORTUGAL_KO "포르투갈"
+#define OPTION_VAL_TAIWAN_KO "대만"
+#define OPTION_VAL_HONG_KONG_KO "홍콩"
+#define XENIA_LOG_LEVEL_LABEL_KO "로그 수준"
+#define XENIA_LOG_LEVEL_INFO_0_KO "로그 출력 수준을 설정합니다. 없음: xenia.log 파일을 작성하지 않고, RetroArch의 로그에는 게임이 시작될 때 코어가 응답한 내용(버전, 타이틀 ID, 그래픽 API), 그리고 오류 발생 시 오류 정보만 기록됩니다. 없음이 아닌 값으로 설정할 경우, 다음 RetroArch 실행 시 xenia.log 파일이 생성됩니다."
+#define OPTION_VAL_ERROR_KO "오류만"
 #define OPTION_VAL_WARN_KO "경고"
 #define OPTION_VAL_INFO_KO "정보"
-#define OPTION_VAL_DEBUG_KO NULL
-#define XENIA_PROTECT_ZERO_LABEL_KO NULL
-#define XENIA_PROTECT_ZERO_LABEL_CAT_KO NULL
-#define XENIA_PROTECT_ZERO_INFO_0_KO NULL
-#define XENIA_CLEAR_MEMORY_PAGE_STATE_LABEL_KO NULL
-#define XENIA_CLEAR_MEMORY_PAGE_STATE_LABEL_CAT_KO NULL
-#define XENIA_CLEAR_MEMORY_PAGE_STATE_INFO_0_KO NULL
-#define XENIA_DISABLE_CONTEXT_PROMOTION_LABEL_KO NULL
-#define XENIA_DISABLE_CONTEXT_PROMOTION_LABEL_CAT_KO NULL
-#define XENIA_DISABLE_CONTEXT_PROMOTION_INFO_0_KO NULL
-#define OPTION_VAL_DISABLED_XENIA_DISABLE_CONTEXT_PROMOTION_KO NULL
-#define OPTION_VAL_ENABLED_XENIA_DISABLE_CONTEXT_PROMOTION_KO NULL
-#define XENIA_OCCLUSION_QUERY_LABEL_KO NULL
-#define XENIA_OCCLUSION_QUERY_INFO_0_KO NULL
+#define OPTION_VAL_DEBUG_KO "디버그"
+#define XENIA_PROTECT_ZERO_LABEL_KO "제로 페이지 보호 (재시작 필요)"
+#define XENIA_PROTECT_ZERO_LABEL_CAT_KO "제로 보호 (재시작 필요)"
+#define XENIA_PROTECT_ZERO_INFO_0_KO "제로 페이지에 읽기 및 쓰기를 금지합니다. 게임이 시작 도중 크래시할 경우 비활성화하십시오."
+#define XENIA_CLEAR_MEMORY_PAGE_STATE_LABEL_KO "GPU 메모리 페이지 상태 초기화"
+#define XENIA_CLEAR_MEMORY_PAGE_STATE_LABEL_CAT_KO "GPU 캐시 초기화"
+#define XENIA_CLEAR_MEMORY_PAGE_STATE_INFO_0_KO "GPU가 작성한 데이터의 메모리 페이지 상태를 갱신합니다. 기본값은 스탠드얼론과 동일한 비활성화이며, 일부 게임(Ridge Racer 6 등 xenia-manager에 명시된 게임들)에서는 올바른 렌더링을 위헤 필요합니다."
+#define XENIA_DISABLE_CONTEXT_PROMOTION_LABEL_KO "컨텍스트 프로모션 비활성화 (재시작 필요)"
+#define XENIA_DISABLE_CONTEXT_PROMOTION_LABEL_CAT_KO "컨텍스트 프로모션 방지 (재시작 필요)"
+#define XENIA_DISABLE_CONTEXT_PROMOTION_INFO_0_KO "컨텍스트 프로모션 CPU 최적화를 비활성화합니다. 일부 스포츠 게임에서 필요로 할 수 있지만, 성능이 줄어듭니다."
+#define OPTION_VAL_DISABLED_XENIA_DISABLE_CONTEXT_PROMOTION_KO "비활성화 (일반)"
+#define OPTION_VAL_ENABLED_XENIA_DISABLE_CONTEXT_PROMOTION_KO "활성화 (스포츠 문제 해결)"
+#define XENIA_OCCLUSION_QUERY_LABEL_KO "오클루전 쿼리 (재시작 필요)"
+#define XENIA_OCCLUSION_QUERY_INFO_0_KO "오클루전 쿼리(렌즈 플레어, 컬링, 자동 노출)가 어떻게 응답될 것인지 설정합니다. 빠르게(기본값)는 기다리지 않고 GPU에게 바로 요청합니다. 가짜는 가짜 결과를 지어내어 응답합니다. 빠르게-대안은 결과를 캐싱해둔 뒤 응답합니다. 엄격하게는 GPU를 기다린 뒤 응답하며, 가장 정확합니다."
 #define OPTION_VAL_FAST_KO "빠르게"
-#define OPTION_VAL_FAKE_XENIA_OCCLUSION_QUERY_KO NULL
-#define OPTION_VAL_FAST_ALT_KO NULL
+#define OPTION_VAL_FAKE_XENIA_OCCLUSION_QUERY_KO "가짜"
+#define OPTION_VAL_FAST_ALT_KO "빠르게-대안"
 #define OPTION_VAL_STRICT_KO "엄격하게"
-#define XENIA_OCCLUSION_QUERY_FULL_COUNTERS_LABEL_KO NULL
-#define XENIA_OCCLUSION_QUERY_FULL_COUNTERS_LABEL_CAT_KO NULL
-#define XENIA_OCCLUSION_QUERY_FULL_COUNTERS_INFO_0_KO NULL
-#define XENIA_OCCLUSION_QUERY_FAKE_LOWER_THRESHOLD_LABEL_KO NULL
-#define XENIA_OCCLUSION_QUERY_FAKE_LOWER_THRESHOLD_LABEL_CAT_KO NULL
-#define XENIA_OCCLUSION_QUERY_FAKE_LOWER_THRESHOLD_INFO_0_KO NULL
-#define XENIA_OCCLUSION_QUERY_FAKE_UPPER_THRESHOLD_LABEL_KO NULL
-#define XENIA_OCCLUSION_QUERY_FAKE_UPPER_THRESHOLD_LABEL_CAT_KO NULL
-#define XENIA_OCCLUSION_QUERY_FAKE_UPPER_THRESHOLD_INFO_0_KO NULL
-#define XENIA_DEPTH_BIAS_SHADER_OFFSET_LABEL_KO NULL
-#define XENIA_DEPTH_BIAS_SHADER_OFFSET_LABEL_CAT_KO NULL
-#define XENIA_DEPTH_BIAS_SHADER_OFFSET_INFO_0_KO NULL
-#define XENIA_DRAW_RESOLUTION_SCALE_THRESHOLD_LABEL_KO NULL
-#define XENIA_DRAW_RESOLUTION_SCALE_THRESHOLD_LABEL_CAT_KO NULL
-#define XENIA_DRAW_RESOLUTION_SCALE_THRESHOLD_INFO_0_KO NULL
-#define OPTION_VAL_0_XENIA_DRAW_RESOLUTION_SCALE_THRESHOLD_KO NULL
-#define XENIA_GPU_ALLOW_INVALID_UPLOAD_RANGE_LABEL_KO NULL
-#define XENIA_GPU_ALLOW_INVALID_UPLOAD_RANGE_LABEL_CAT_KO NULL
-#define XENIA_GPU_ALLOW_INVALID_UPLOAD_RANGE_INFO_0_KO NULL
-#define XENIA_GAMMA_RENDER_TARGET_AS_UNORM16_LABEL_KO NULL
-#define XENIA_GAMMA_RENDER_TARGET_AS_UNORM16_LABEL_CAT_KO NULL
-#define XENIA_GAMMA_RENDER_TARGET_AS_UNORM16_INFO_0_KO NULL
-#define XENIA_BREAK_ON_UNIMPLEMENTED_INSTRUCTIONS_LABEL_KO NULL
-#define XENIA_BREAK_ON_UNIMPLEMENTED_INSTRUCTIONS_LABEL_CAT_KO NULL
-#define XENIA_BREAK_ON_UNIMPLEMENTED_INSTRUCTIONS_INFO_0_KO NULL
-#define XENIA_SCRIBBLE_HEAP_LABEL_KO NULL
-#define XENIA_SCRIBBLE_HEAP_INFO_0_KO NULL
-#define XENIA_SCRIBBLE_HEAP_VALUE_LABEL_KO NULL
-#define XENIA_SCRIBBLE_HEAP_VALUE_LABEL_CAT_KO NULL
-#define XENIA_SCRIBBLE_HEAP_VALUE_INFO_0_KO NULL
-#define OPTION_VAL_0_XENIA_SCRIBBLE_HEAP_VALUE_KO NULL
+#define XENIA_OCCLUSION_QUERY_FULL_COUNTERS_LABEL_KO "오클루전 쿼리 풀 카운터 (재시작 필요)"
+#define XENIA_OCCLUSION_QUERY_FULL_COUNTERS_LABEL_CAT_KO "풀 카운터 (재시작 필요)"
+#define XENIA_OCCLUSION_QUERY_FULL_COUNTERS_INFO_0_KO "셰이더 내에서 ZFail, StencilFail, 총 오클루전 카운터를 에뮬레이트합니다. 일부 게임은 이를 필요로 하며, 성능이 줄어듭니다."
+#define XENIA_OCCLUSION_QUERY_FAKE_LOWER_THRESHOLD_LABEL_KO "오클루전 저점 속이기"
+#define XENIA_OCCLUSION_QUERY_FAKE_LOWER_THRESHOLD_LABEL_CAT_KO "저점 속이기"
+#define XENIA_OCCLUSION_QUERY_FAKE_LOWER_THRESHOLD_INFO_0_KO "오클루전 쿼리 시 가짜 샘플 카운트의 저점 값을 거짓으로 작성합니다. -1로 설정 시 아무것도 작성하지 않습니다(일부 게임을 멈추게 합니다)."
+#define XENIA_OCCLUSION_QUERY_FAKE_UPPER_THRESHOLD_LABEL_KO "오클루전 고점 속이기"
+#define XENIA_OCCLUSION_QUERY_FAKE_UPPER_THRESHOLD_LABEL_CAT_KO "고점 속이기"
+#define XENIA_OCCLUSION_QUERY_FAKE_UPPER_THRESHOLD_INFO_0_KO "오클루전 쿼리 시 가짜 샘플 카운트의 고점 값을 거짓으로 작성합니다."
+#define XENIA_DEPTH_BIAS_SHADER_OFFSET_LABEL_KO "뎁스 바이어스 셰이더로 계산"
+#define XENIA_DEPTH_BIAS_SHADER_OFFSET_LABEL_CAT_KO "뎁스 바이어스 셰이더"
+#define XENIA_DEPTH_BIAS_SHADER_OFFSET_INFO_0_KO "폴리곤 오프셋이 있는 데칼 드로우 콜을 호스트의 뎁스 바이어스 대신 셰이더를 통해 그립니다. 일부 게임의 데칼 Z-파이팅 현상을 해결합니다."
+#define XENIA_DRAW_RESOLUTION_SCALE_THRESHOLD_LABEL_KO "해상도 배율 한계"
+#define XENIA_DRAW_RESOLUTION_SCALE_THRESHOLD_LABEL_CAT_KO "배율 한계"
+#define XENIA_DRAW_RESOLUTION_SCALE_THRESHOLD_INFO_0_KO "이 크기 또는 미만의 렌더 타겟을 해상도 배율에 따라 업스케일하지 않습니다. 업스케일 시 일부 효과가 망가지는 문제를 해결합니다."
+#define OPTION_VAL_0_XENIA_DRAW_RESOLUTION_SCALE_THRESHOLD_KO "0 (모두 스케일링하기)"
+#define XENIA_GPU_ALLOW_INVALID_UPLOAD_RANGE_LABEL_KO "잘못된 업로드 범위 허용"
+#define XENIA_GPU_ALLOW_INVALID_UPLOAD_RANGE_LABEL_CAT_KO "잘못된 업로드"
+#define XENIA_GPU_ALLOW_INVALID_UPLOAD_RANGE_INFO_0_KO "게임이 접근 금지 표시된 페이지에서 데이터를 읽을 수 있도록 허용합니다."
+#define XENIA_GAMMA_RENDER_TARGET_AS_UNORM16_LABEL_KO "UNORM16 감마 렌더 타겟 (재시작 필요)"
+#define XENIA_GAMMA_RENDER_TARGET_AS_UNORM16_LABEL_CAT_KO "UNORM16 감마 (재시작 필요)"
+#define XENIA_GAMMA_RENDER_TARGET_AS_UNORM16_INFO_0_KO "호스트가 8비트 감마 연산을 수행할 수 없는 경우 컴포넌트 당 16비트의 감마 렌더 타겟을 에뮬레이트합니다. 게임 내에서 색상이 이상하게 표시될 경우 비활성화하십시오."
+#define XENIA_BREAK_ON_UNIMPLEMENTED_INSTRUCTIONS_LABEL_KO "미구현 명령어 수행 시 중단 (재시작 필요)"
+#define XENIA_BREAK_ON_UNIMPLEMENTED_INSTRUCTIONS_LABEL_CAT_KO "미구현 명령어 중단 (재시작 필요)"
+#define XENIA_BREAK_ON_UNIMPLEMENTED_INSTRUCTIONS_INFO_0_KO "게임이 Xenia가 구현하지 않은 명령어를 수행하려 할 시 실행을 중단합니다. 코어일 경우 이는 RetroArch를 종료하게 됩니다. 이러한 게임들을 계속 실행하려면 비활성화하십시오."
+#define XENIA_SCRIBBLE_HEAP_LABEL_KO "힙에 초기 값 쓰기"
+#define XENIA_SCRIBBLE_HEAP_INFO_0_KO "새로 할당되는 힙 메모리를 특정한 값으로 채웁니다. 일부 게임은 이러한 행동에 의존합니다."
+#define XENIA_SCRIBBLE_HEAP_VALUE_LABEL_KO "힙에 쓸 값"
+#define XENIA_SCRIBBLE_HEAP_VALUE_LABEL_CAT_KO "쓸 값"
+#define XENIA_SCRIBBLE_HEAP_VALUE_INFO_0_KO "힙에 초기 값 쓰기 시 쓸 값입니다. 0으로 설정 시 랜덤한 값으로 채워집니다."
+#define OPTION_VAL_0_XENIA_SCRIBBLE_HEAP_VALUE_KO "0 (랜덤)"
 
 struct retro_core_option_v2_category option_cats_ko[] = {
     { "Graphics", CATEGORY_GRAPHICS_LABEL_KO,
