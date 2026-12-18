@@ -196,7 +196,8 @@ class AchievementBackendInterface {
 // Without a window (the libretro core): an earned achievement, as
 // "<gamerscore>G - <name>", to show on the frontend's screen. Set by the
 // core; called from the title's thread.
-extern std::function<void(const std::string&)> achievement_earned_notice;
+extern std::function<void(const std::string&, uint8_t position)>
+    achievement_earned_notice;
 
 class AchievementManager {
  public:

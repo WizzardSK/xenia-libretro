@@ -55,6 +55,24 @@ void libretro_vk_set_shared_queue_lock(void (*lock)(void* user),
 
 // The guest output blitted into an image of RetroArch's frame (shared device
 // only); target_for gets the size and gives the image.
+// Notifications drawn into the frame: the standalone's ImGui popups over the
+// guest output of the blit above (shared device only). All from RetroArch's
+// thread, which is their UI thread.
+namespace xe {
+namespace ui { class GraphicsProvider; }
+}
+#include <string>
+bool libretro_vk_overlay_init(xe::ui::Presenter* presenter,
+                              xe::ui::GraphicsProvider* provider);
+void libretro_vk_overlay_achievement(const std::string& description,
+                                     uint8_t position);
+// The drawer's deferred UI work, once a frame
+void libretro_vk_overlay_run_ui();
+// Before an image of the frame is destroyed
+void libretro_vk_overlay_forget_image(VkImage image);
+// Before the emulator (and its presenter) goes
+void libretro_vk_overlay_shutdown();
+
 bool libretro_vk_blit_guest_output(
     xe::ui::Presenter* presenter,
     const std::function<VkImage(uint32_t width, uint32_t height)>& target_for,

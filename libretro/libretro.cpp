@@ -429,7 +429,11 @@ static void vk_destroy_frame(VulkanFrameResources &f) {
     if (!vk_hw) return;
     VkDevice dev = vk_hw->device;
     if (f.image_view)      { vkDestroyImageView(dev, f.image_view, nullptr);   f.image_view = VK_NULL_HANDLE; }
-    if (f.image)           { vkDestroyImage(dev, f.image, nullptr);            f.image = VK_NULL_HANDLE; }
+    if (f.image) {
+        libretro_vk_overlay_forget_image(f.image);
+        vkDestroyImage(dev, f.image, nullptr);
+        f.image = VK_NULL_HANDLE;
+    }
     if (f.image_memory)    { vkFreeMemory(dev, f.image_memory, nullptr);       f.image_memory = VK_NULL_HANDLE; }
     if (f.staging_mapped && f.staging_memory) {
         vkUnmapMemory(dev, f.staging_memory);
@@ -473,7 +477,8 @@ static bool vk_create_frame(VulkanFrameResources &f,
     img_info.tiling = VK_IMAGE_TILING_OPTIMAL;
     img_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT |
                      VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;  // notifications
     img_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     img_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     res = vkCreateImage(dev, &img_info, nullptr, &f.image);
@@ -752,6 +757,8 @@ static const char *opt_get(const char *key) {
 // thread, shown by retro_run on RetroArch's screen
 static std::mutex s_notice_mutex;
 static std::string s_notice;
+// Earned achievements and where the title wants them, for retro_run
+static std::vector<std::pair<std::string, uint8_t>> s_achievements;
 // Dialog Notifications: whether an answered dialog is shown as one
 static std::atomic<bool> s_dialog_notices{true};
 
@@ -2114,9 +2121,9 @@ static bool xenia_setup_and_launch(const char *path) {
         // Achievements: no window for the standalone's popup, so an earned
         // one is shown by RetroArch (issue #5)
         xe::kernel::xam::achievement_earned_notice =
-            [](const std::string &description) {
+            [](const std::string &description, uint8_t position) {
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
-                s_notice = "Achievement unlocked: " + description;
+                s_achievements.emplace_back(description, position);
             };
         // No window to ask for another disc in: Disc Control answers
         disc::set_notice([](const std::string &text) {
@@ -2253,6 +2260,8 @@ static void xenia_stop_emulator(void) {
         // Not TerminateTitle: it ends the process, RetroArch with it
         if (xenia_emulator->is_title_open())
             xenia_emulator->StopTitleThreads();
+        // Its drawer draws with the presenter
+        libretro_vk_overlay_shutdown();
         xenia_emulator->Shutdown();
         xenia_emulator.reset();
     }
@@ -2811,10 +2820,25 @@ RETRO_API void retro_run(void) {
         xenia_do_pending_launch();
     {
         std::string notice;
+        std::vector<std::pair<std::string, uint8_t>> achievements;
         {
             std::lock_guard<std::mutex> lock(s_notice_mutex);
             notice.swap(s_notice);
+            achievements.swap(s_achievements);
         }
+        // The standalone's popup drawn into the frame, where the frame is
+        // blitted on the GPU; RetroArch's message otherwise
+        for (const auto &a : achievements) {
+            if (libretro_vk_shared_device_active() && lr_graphics &&
+                lr_graphics->presenter() &&
+                libretro_vk_overlay_init(lr_graphics->presenter(),
+                                         lr_graphics->provider())) {
+                libretro_vk_overlay_achievement(a.first, a.second);
+            } else {
+                notice = "Achievement unlocked: " + a.first;
+            }
+        }
+        libretro_vk_overlay_run_ui();
         if (!notice.empty()) {
             struct retro_message msg = { notice.c_str(), 240 };
             core_state.environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);

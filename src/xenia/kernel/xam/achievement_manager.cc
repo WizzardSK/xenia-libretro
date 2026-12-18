@@ -38,7 +38,8 @@ namespace xe {
 namespace kernel {
 namespace xam {
 
-std::function<void(const std::string&)> achievement_earned_notice;
+std::function<void(const std::string&, uint8_t position)>
+    achievement_earned_notice;
 
 
 AchievementManager::AchievementManager() {
@@ -155,6 +156,11 @@ void AchievementManager::ShowAchievementEarnedNotification(
       fmt::format("{}G - {}", achievement->gamerscore,
                   xe::to_utf8(achievement->achievement_name));
 
+  // Use game-specified position if enabled, otherwise default to center-bottom
+  const uint8_t position = cvars::achievement_notification_position_by_game
+                               ? kernel_state()->notification_position_
+                               : 2;
+
   const Emulator* emulator = kernel_state()->emulator();
   if (!emulator->display_window() || !emulator->imgui_drawer()) {
     // No window to show it in (the libretro core): logged only. Reaching
@@ -162,18 +168,13 @@ void AchievementManager::ShowAchievementEarnedNotification(
     // achievement (NNshi, Mushihimesama Futari).
     XELOGI("Achievement earned: {}", description);
     if (achievement_earned_notice) {
-      achievement_earned_notice(description);
+      achievement_earned_notice(description, position);
     }
     return;
   }
   ui::WindowedAppContext& app_context =
       emulator->display_window()->app_context();
   ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
-
-  // Use game-specified position if enabled, otherwise default to center-bottom
-  const uint8_t position = cvars::achievement_notification_position_by_game
-                               ? kernel_state()->notification_position_
-                               : 2;
 
   app_context.CallInUIThread([imgui_drawer, description, position]() {
     // Play achievement sound

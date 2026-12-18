@@ -4,6 +4,7 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 
 ## December 2026
 
+- Achievements: an earned one is shown with Xenia Edge's own popup, as in standalone (the profile's icon, "Achievement unlocked", gamerscore and name, sliding in where the title asks, or at the bottom), drawn into the frame on Vulkan. Elsewhere RetroArch's message stays (issue #5).
 - Disc Control opens and closes the emulated drive's tray for the dashboard: the dashboard's Open Tray (or Eject Disc) leaves the tray open, and Load New Disc (an ISO or other disc image) then Insert Disc put the disc in the drive and close it, so the dashboard starts the disc as the console's does. A game's own disc is not touched (issue #5).
 - Core options > Content has a Remove option for each title update and DLC package of the running game: set to "When the title is closed", the package is deleted from content once the emulator stops (the game closed, reset, or another title launched), since Xenia has it open while the game runs (issue #5).
 - A title another title starts (an XBLA game from the dashboard, a game's second executable) and a game's exit to the dashboard are done the way a reset is: the emulator is stopped and the next title launched on RetroArch's thread. Xenia's own in-process relaunch crashed the core while it tore the emulator down, and an exit to the dashboard ended RetroArch (issue #5).

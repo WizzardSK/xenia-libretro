@@ -582,36 +582,62 @@ bool VulkanPresenter::BlitGuestOutputToImage(
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit_region,
                      VK_FILTER_NEAREST);
 
+  // Notifications drawn over it leave it as a color attachment
+  const bool overlaid =
+      blit_overlay_ &&
+      blit_overlay_(cmd, target, w, h,
+                    ui_completion_timeline_.GetUpcomingSubmission(),
+                    ui_completion_timeline_.UpdateAndGetCompletedSubmission());
+
   barriers[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
   barriers[0].dstAccessMask = kGuestOutputInternalAccessMask;
   barriers[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
   barriers[0].newLayout = kGuestOutputInternalLayout;
-  barriers[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barriers[1].srcAccessMask = overlaid ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                                       : VK_ACCESS_TRANSFER_WRITE_BIT;
   barriers[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-  barriers[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barriers[1].oldLayout = overlaid ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                   : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   barriers[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   dfn.vkCmdPipelineBarrier(
-      cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+      cmd,
+      VK_PIPELINE_STAGE_TRANSFER_BIT |
+          (overlaid ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : 0),
       kGuestOutputInternalStageMask | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
       0, 0, nullptr, 0, nullptr, 2, barriers);
 
   if (dfn.vkEndCommandBuffer(cmd) != VK_SUCCESS) {
     return false;
   }
+  // The overlay's texture uploads, recorded into the UI setup command buffer
+  // the window's paint would submit, go first in the same submission
+  VkCommandBuffer submit_cmds[2];
+  uint32_t submit_cmd_count = 0;
+  size_t ui_setup_index = paint_context_.ui_setup_command_buffer_current_index;
+  if (ui_setup_index != SIZE_MAX) {
+    VkCommandBuffer setup_cmd =
+        paint_context_.ui_setup_command_buffers[ui_setup_index].command_buffer;
+    paint_context_.ui_setup_command_buffer_current_index = SIZE_MAX;
+    if (dfn.vkEndCommandBuffer(setup_cmd) == VK_SUCCESS) {
+      submit_cmds[submit_cmd_count++] = setup_cmd;
+    }
+  }
+  submit_cmds[submit_cmd_count++] = cmd;
   {
-    // Awaited when the timeline goes: the frontend draws the image in this
+    // A UI submission, awaited here: the frontend draws the image in this
     // same retro_run, on its own queue
-    VulkanGPUCompletionTimeline completion_timeline(vulkan_device_);
     VkSubmitInfo submit_info = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit_info.commandBufferCount = 1;
-    submit_info.pCommandBuffers = &cmd;
-    const VkResult submit_result = completion_timeline.AcquireFenceAndSubmit(
+    submit_info.commandBufferCount = submit_cmd_count;
+    submit_info.pCommandBuffers = submit_cmds;
+    const uint64_t submission = ui_completion_timeline_.GetUpcomingSubmission();
+    const VkResult submit_result = ui_completion_timeline_.AcquireFenceAndSubmit(
         vulkan_device_->queue_family_graphics_compute(), 0, 1, &submit_info);
     if (submit_result != VK_SUCCESS) {
       XELOGE("VulkanPresenter: Failed to submit the guest output blit: {}",
              vk::to_string(vk::Result(submit_result)));
       return false;
     }
+    ui_completion_timeline_.AwaitSubmissionAndUpdateCompleted(submission);
   }
   width_out = w;
   height_out = h;

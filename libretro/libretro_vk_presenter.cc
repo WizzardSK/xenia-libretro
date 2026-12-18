@@ -145,3 +145,239 @@ bool libretro_vk_blit_guest_output(
            vk_presenter->BlitGuestOutputToImage(target_for, width_out,
                                                 height_out);
 }
+
+// ---- Notifications drawn into the frame ----------------------------------
+//
+// The standalone's achievement popup is an ImGui window its ImGuiDrawer draws
+// over the game in the window's paint. The core has no window: it keeps a
+// window that is never shown, only for the drawer's size and its UI thread
+// (RetroArch's), and draws the drawer over each frame's image right after the
+// guest output is blitted into it.
+
+#include <chrono>
+#include <map>
+
+#include "xenia/ui/graphics_provider.h"
+#include "xenia/ui/imgui_drawer.h"
+#include "xenia/ui/imgui_guest_notification.h"
+#include "xenia/ui/window.h"
+#include "xenia/ui/windowed_app_context.h"
+
+namespace {
+
+class OverlayAppContext final : public xe::ui::WindowedAppContext {
+ public:
+  ~OverlayAppContext() { ExecutePendingFunctionsFromUIThread(); }
+
+ protected:
+  void NotifyUILoopOfPendingFunctions() override {}
+  void PlatformQuitFromUIThread() override {}
+};
+
+class OverlayWindow final : public xe::ui::Window {
+ public:
+  explicit OverlayWindow(xe::ui::WindowedAppContext& app_context)
+      : Window(app_context, "", 1280, 720) {}
+  ~OverlayWindow() { EnterDestructor(); }
+
+  void SetSize(uint32_t width, uint32_t height) {
+    WindowDestructionReceiver destruction_receiver(this);
+    OnActualSizeUpdate(width, height, destruction_receiver);
+  }
+
+ protected:
+  bool OpenImpl() override {
+    SetSize(1280, 720);
+    return true;
+  }
+  void RequestCloseImpl() override {}
+  void RequestPaintImpl() override {}
+};
+
+struct OverlayTarget {
+  VkImageView view = VK_NULL_HANDLE;
+  VkFramebuffer framebuffer = VK_NULL_HANDLE;
+  uint32_t width = 0, height = 0;
+};
+
+struct Overlay {
+  xe::ui::vulkan::VulkanPresenter* presenter = nullptr;
+  const VulkanDevice* device = nullptr;
+  std::unique_ptr<OverlayAppContext> app_context;
+  std::unique_ptr<OverlayWindow> window;
+  std::unique_ptr<xe::ui::ImmediateDrawer> immediate_drawer;
+  std::unique_ptr<xe::ui::ImGuiDrawer> imgui_drawer;
+  VkRenderPass render_pass = VK_NULL_HANDLE;
+  std::map<VkImage, OverlayTarget> targets;
+  // Drawn until the last notification has surely finished: they delete
+  // themselves when done and the drawer doesn't say whether any is left
+  std::chrono::steady_clock::time_point draw_until;
+};
+
+std::unique_ptr<Overlay> s_overlay;
+
+void overlay_destroy_target(OverlayTarget& target) {
+  const VulkanDevice::Functions& dfn = s_overlay->device->functions();
+  const VkDevice device = s_overlay->device->device();
+  if (target.framebuffer != VK_NULL_HANDLE)
+    dfn.vkDestroyFramebuffer(device, target.framebuffer, nullptr);
+  if (target.view != VK_NULL_HANDLE)
+    dfn.vkDestroyImageView(device, target.view, nullptr);
+  target = {};
+}
+
+bool overlay_draw(VkCommandBuffer cmd, VkImage image, uint32_t width,
+                  uint32_t height, uint64_t submission_current,
+                  uint64_t submission_completed) {
+  Overlay& o = *s_overlay;
+  if (std::chrono::steady_clock::now() >= o.draw_until) return false;
+  const VulkanDevice::Functions& dfn = o.device->functions();
+  const VkDevice device = o.device->device();
+
+  OverlayTarget& target = o.targets[image];
+  if (target.width != width || target.height != height) {
+    overlay_destroy_target(target);
+    VkImageViewCreateInfo view_info = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view_info.image = image;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = VK_FORMAT_R8G8B8A8_UNORM;
+    view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (dfn.vkCreateImageView(device, &view_info, nullptr, &target.view) !=
+        VK_SUCCESS) {
+      target = {};
+      return false;
+    }
+    VkFramebufferCreateInfo fb_info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    fb_info.renderPass = o.render_pass;
+    fb_info.attachmentCount = 1;
+    fb_info.pAttachments = &target.view;
+    fb_info.width = width;
+    fb_info.height = height;
+    fb_info.layers = 1;
+    if (dfn.vkCreateFramebuffer(device, &fb_info, nullptr,
+                                &target.framebuffer) != VK_SUCCESS) {
+      overlay_destroy_target(target);
+      return false;
+    }
+    target.width = width;
+    target.height = height;
+  }
+
+  VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.image = image;
+  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  dfn.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                           nullptr, 0, nullptr, 1, &barrier);
+
+  VkRenderPassBeginInfo rp_begin = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  rp_begin.renderPass = o.render_pass;
+  rp_begin.framebuffer = target.framebuffer;
+  rp_begin.renderArea.extent = {width, height};
+  dfn.vkCmdBeginRenderPass(cmd, &rp_begin, VK_SUBPASS_CONTENTS_INLINE);
+  o.window->SetSize(width, height);
+  xe::ui::vulkan::VulkanUIDrawContext draw_context(
+      *o.presenter, width, height, cmd, submission_current,
+      submission_completed, o.render_pass, VK_FORMAT_R8G8B8A8_UNORM);
+  o.imgui_drawer->Draw(draw_context);
+  dfn.vkCmdEndRenderPass(cmd);
+  return true;
+}
+
+}  // namespace
+
+bool libretro_vk_overlay_init(xe::ui::Presenter* presenter,
+                              xe::ui::GraphicsProvider* provider) {
+  if (s_overlay) return true;
+  auto* vk_presenter = dynamic_cast<xe::ui::vulkan::VulkanPresenter*>(presenter);
+  auto* vk_provider = dynamic_cast<VulkanProvider*>(provider);
+  if (!vk_presenter || !vk_provider) return false;
+  auto o = std::make_unique<Overlay>();
+  o->presenter = vk_presenter;
+  o->device = vk_provider->vulkan_device();
+  const VulkanDevice::Functions& dfn = o->device->functions();
+
+  VkAttachmentDescription attachment = {};
+  attachment.format = VK_FORMAT_R8G8B8A8_UNORM;
+  attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+  attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+  attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  attachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  VkAttachmentReference color_ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+  VkSubpassDescription subpass = {};
+  subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+  subpass.colorAttachmentCount = 1;
+  subpass.pColorAttachments = &color_ref;
+  VkRenderPassCreateInfo rp_info = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+  rp_info.attachmentCount = 1;
+  rp_info.pAttachments = &attachment;
+  rp_info.subpassCount = 1;
+  rp_info.pSubpasses = &subpass;
+  if (dfn.vkCreateRenderPass(o->device->device(), &rp_info, nullptr,
+                             &o->render_pass) != VK_SUCCESS) {
+    return false;
+  }
+
+  o->app_context = std::make_unique<OverlayAppContext>();
+  o->window = std::make_unique<OverlayWindow>(*o->app_context);
+  o->window->Open();
+  o->immediate_drawer = provider->CreateImmediateDrawer();
+  if (!o->immediate_drawer) {
+    dfn.vkDestroyRenderPass(o->device->device(), o->render_pass, nullptr);
+    return false;
+  }
+  o->imgui_drawer = std::make_unique<xe::ui::ImGuiDrawer>(o->window.get(), 0);
+  o->imgui_drawer->SetPresenterAndImmediateDrawer(vk_presenter,
+                                                  o->immediate_drawer.get());
+  s_overlay = std::move(o);
+  vk_presenter->SetBlitOverlay(overlay_draw);
+  return true;
+}
+
+void libretro_vk_overlay_achievement(const std::string& description,
+                                     uint8_t position) {
+  if (!s_overlay) return;
+  std::string title = "Achievement unlocked";
+  std::string text = description;
+  // Deletes itself when it's done
+  new xe::ui::AchievementNotificationWindow(s_overlay->imgui_drawer.get(),
+                                            title, text, 0, position);
+  s_overlay->draw_until =
+      std::chrono::steady_clock::now() + std::chrono::seconds(15);
+}
+
+void libretro_vk_overlay_run_ui() {
+  if (s_overlay) s_overlay->app_context->ExecutePendingFunctionsFromUIThread();
+}
+
+void libretro_vk_overlay_forget_image(VkImage image) {
+  if (!s_overlay) return;
+  auto it = s_overlay->targets.find(image);
+  if (it == s_overlay->targets.end()) return;
+  overlay_destroy_target(it->second);
+  s_overlay->targets.erase(it);
+}
+
+void libretro_vk_overlay_shutdown() {
+  if (!s_overlay) return;
+  s_overlay->presenter->SetBlitOverlay(nullptr);
+  for (auto& target : s_overlay->targets) overlay_destroy_target(target.second);
+  s_overlay->targets.clear();
+  s_overlay->imgui_drawer.reset();
+  s_overlay->immediate_drawer.reset();
+  s_overlay->window.reset();
+  s_overlay->app_context.reset();
+  s_overlay->device->functions().vkDestroyRenderPass(
+      s_overlay->device->device(), s_overlay->render_pass, nullptr);
+  s_overlay.reset();
+}
