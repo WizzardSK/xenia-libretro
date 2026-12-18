@@ -160,6 +160,7 @@ bool libretro_vk_blit_guest_output(
 #include "xenia/ui/graphics_provider.h"
 #include "xenia/ui/imgui_drawer.h"
 #include "xenia/ui/imgui_guest_notification.h"
+#include "xenia/ui/surface.h"
 #include "xenia/ui/window.h"
 #include "xenia/ui/windowed_app_context.h"
 
@@ -192,6 +193,11 @@ class OverlayWindow final : public xe::ui::Window {
   }
   void RequestCloseImpl() override {}
   void RequestPaintImpl() override {}
+  // Never painted to: no surface
+  std::unique_ptr<xe::ui::Surface> CreateSurfaceImpl(
+      xe::ui::Surface::TypeFlags allowed_types) override {
+    return nullptr;
+  }
 };
 
 struct OverlayTarget {
