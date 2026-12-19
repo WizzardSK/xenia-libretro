@@ -342,6 +342,9 @@ bool libretro_vk_overlay_init(xe::ui::Presenter* presenter,
     dfn.vkDestroyRenderPass(o->device->device(), o->render_pass, nullptr);
     return false;
   }
+  // The immediate drawer finds the presenter's UI submissions and setup
+  // command buffer through its own presenter, as in the standalone's window
+  o->immediate_drawer->SetPresenter(vk_presenter);
   o->imgui_drawer = std::make_unique<xe::ui::ImGuiDrawer>(o->window.get(), 0);
   o->imgui_drawer->SetPresenterAndImmediateDrawer(vk_presenter,
                                                   o->immediate_drawer.get());
@@ -380,6 +383,7 @@ void libretro_vk_overlay_shutdown() {
   for (auto& target : s_overlay->targets) overlay_destroy_target(target.second);
   s_overlay->targets.clear();
   s_overlay->imgui_drawer.reset();
+  s_overlay->immediate_drawer->SetPresenter(nullptr);
   s_overlay->immediate_drawer.reset();
   s_overlay->window.reset();
   s_overlay->app_context.reset();
