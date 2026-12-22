@@ -328,7 +328,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
                       24);
       list->PathStroke(i == 0 ? IM_COL32(160, 240, 60, 255)
                               : IM_COL32(125, 128, 125, 255),
-                       0, width);
+                       width);
     }
   }
 
