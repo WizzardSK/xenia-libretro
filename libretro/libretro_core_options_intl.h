@@ -38566,7 +38566,7 @@ struct retro_core_options_v2 options_val = {
 #define CATEGORY_PATCHES_LABEL_VN "Trình quản lý bản vá"
 #define CATEGORY_PATCHES_INFO_0_VN "Các bản vá của trò chơi lấy từ bộ bản vá trò chơi của Xenia Edge, dành cho phiên bản này. Thay đổi sẽ có hiệu lực ở lần khởi động tiếp theo."
 #define XENIA_GRAPHICS_API_LABEL_VN "Giao diện lập trình đồ họa (cần khởi động lại)"
-#define XENIA_GRAPHICS_API_INFO_0_VN "Bộ xử lý đồ họa mà Xenia dùng để mô phỏng bộ xử lý đồ họa của Xbox 360 và ngữ cảnh mà trình giả lập yêu cầu RetroArch cung cấp: RetroArch sẽ đổi trình điều khiển đồ họa để phù hợp khi được phép (Cài đặt > Hình ảnh > Đầu ra). Có hiệu lực khi nạp lại nội dung."
+#define XENIA_GRAPHICS_API_INFO_0_VN "Bộ xử lý đồ họa mà Xenia dùng để mô phỏng bộ xử lý đồ họa của Xbox 360 và điều khiển mà trình giả lập yêu cầu RetroArch cung cấp: RetroArch sẽ đổi Driver đồ họa để phù hợp khi được phép (Cài đặt > Hình ảnh > Đầu ra). Có hiệu lực khi nạp lại nội dung."
 #define OPTION_VAL_VULKAN_VN NULL
 #define OPTION_VAL_D3D12_VN NULL
 #define XENIA_RENDER_TARGET_PATH_LABEL_VN "Đường dẫn đích Dựng hình (Cần khởi động lại)"
@@ -38734,9 +38734,9 @@ struct retro_core_options_v2 options_val = {
 #define XENIA_CLEAR_MEMORY_PAGE_STATE_LABEL_VN "Làm mới trạng thái trang bộ nhớ đồ họa"
 #define XENIA_CLEAR_MEMORY_PAGE_STATE_LABEL_CAT_VN "Xóa bộ nhớ đệm đồ họa"
 #define XENIA_CLEAR_MEMORY_PAGE_STATE_INFO_0_VN "Làm mới trạng thái các trang bộ nhớ chứa dữ liệu do bộ xử lý đồ họa ghi. Mặc định tắt như ở bản độc lập; một số trò chơi cần bật để hiển thị chính xác (Ridge Racer 6 và các trò chơi khác trong danh sách thiết lập tối ưu của xenia-manager)."
-#define XENIA_DISABLE_CONTEXT_PROMOTION_LABEL_VN "Tắt nâng cấp ngữ cảnh (Cần khởi động lại)"
-#define XENIA_DISABLE_CONTEXT_PROMOTION_LABEL_CAT_VN "Tắt nâng cấp ngữ cảnh (Cần khởi động lại)"
-#define XENIA_DISABLE_CONTEXT_PROMOTION_INFO_0_VN "Tắt tối ưu hóa bộ xử lý trung tâm bằng cách chuyển ngữ cảnh. Có thể cần thiết đối với một số trò chơi thể thao, nhưng sẽ làm giảm hiệu năng."
+#define XENIA_DISABLE_CONTEXT_PROMOTION_LABEL_VN "Tắt nâng cấp điều khiển (Cần khởi động lại)"
+#define XENIA_DISABLE_CONTEXT_PROMOTION_LABEL_CAT_VN "Tắt nâng cấp điều khiển (Cần khởi động lại)"
+#define XENIA_DISABLE_CONTEXT_PROMOTION_INFO_0_VN "Tắt tối ưu hóa bộ xử lý trung tâm bằng cách chuyển điều khiển. Có thể cần thiết đối với một số trò chơi thể thao, nhưng sẽ làm giảm hiệu năng."
 #define OPTION_VAL_DISABLED_XENIA_DISABLE_CONTEXT_PROMOTION_VN "Đã tắt (Bình thường)"
 #define OPTION_VAL_ENABLED_XENIA_DISABLE_CONTEXT_PROMOTION_VN "Đã bật (Sửa lỗi trò chơi thể thao)"
 #define XENIA_OCCLUSION_QUERY_LABEL_VN "Truy vấn vật thể bị che (Cần khởi động lại)"
