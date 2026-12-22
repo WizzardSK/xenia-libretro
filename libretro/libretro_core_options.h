@@ -50,7 +50,6 @@ struct xenia_core_state;
 #define XENIA_OPT_APPLY_PATCHES         "xenia_apply_patches"
 #define XENIA_OPT_DIALOG_NOTICES        "xenia_dialog_notifications"
 #define XENIA_OPT_ACHIEVEMENT_POSITION  "xenia_achievement_position"
-#define XENIA_OPT_ACHIEVEMENT_SOUND     "xenia_achievement_sound"
 #define XENIA_OPT_LICENSE_MASK          "xenia_license_mask"
 #define XENIA_OPT_USER_LANGUAGE         "xenia_user_language"
 #define XENIA_OPT_USER_COUNTRY          "xenia_user_country"
@@ -496,18 +495,18 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         },
         "enabled"
     },
-    /* Game's choice, where standalone's default puts it at the bottom center: the console
+    /* Per title, where standalone's default puts it at the bottom center: the console
      * shows it where the title asks, the bottom center when it asks for nothing (Shoegzer,
      * issue #5) */
     {
         "xenia_achievement_position",
         "Achievement Position",
         "Achievement Position",
-        "Where the popup of an earned achievement shows (with Vulkan; otherwise RetroArch shows a notification). Game's Choice: where the game asks, as the console does, at the bottom center when it asks for nothing.",
+        "The location of the achievement notification. Under Vulkan, this will look similar to the console's notification. Per Title: where the game asks for it, the bottom center when it doesn't.",
         NULL,
         "Emulation",
         {
-            { "game", "Game's Choice" },
+            { "game", "Per Title" },
             { "bottom_center", "Bottom Center" },
             { "top_center", "Top Center" },
             { "center", "Center" },
@@ -520,20 +519,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
             { NULL, NULL }
         },
         "game"
-    },
-    {
-        "xenia_achievement_sound",
-        "Achievement Sound",
-        "Achievement Sound",
-        "Plays a sound when an achievement is earned: the file achievement.wav (or .mp3, .ogg, .flac) in RetroArch's system folder, under Xenia-Edge. Without the file nothing plays.",
-        NULL,
-        "Emulation",
-        {
-            { "disabled", NULL },
-            { "enabled", NULL },
-            { NULL, NULL }
-        },
-        "disabled"
     },
     /* Full, where standalone's default is None: Xenia's own description calls the first license
      * generally the full version of an Xbox Live Arcade title, which otherwise runs as its trial;

@@ -5,6 +5,7 @@
 #include "xenia/ui/vulkan/vulkan_presenter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -232,6 +233,149 @@ void overlay_destroy_target(OverlayTarget& target) {
   target = {};
 }
 
+// An earned achievement as the console shows it: a dark grey pill, a ring of
+// four quarters with the first player's lit green, and in its middle a trophy
+// that turns over into an X and back. Drawn with shapes of our own; position,
+// timing and the sliding in and out are the standalone's popup's.
+class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
+ public:
+  AchievementPopup(xe::ui::ImGuiDrawer* drawer, std::string& title,
+                   std::string& description, uint8_t position)
+      : ImGuiGuestNotification(drawer, title, description, 0, position) {}
+
+  bool IsAnimating() const override { return true; }
+
+  void OnDraw(ImGuiIO& io) override {
+    UpdateNotificationState();
+    if (IsNotificationExpired()) {
+      delete this;
+      return;
+    }
+    const ImVec2 screen = io.DisplaySize;
+    const float scale = std::min(screen.x / default_drawing_resolution.x,
+                                 screen.y / default_drawing_resolution.y);
+    const float font_size = default_font_size * default_notification_text_scale;
+    const std::string title(GetTitle()), description(GetDescription());
+    ImGui::PushFont(nullptr, font_size);
+    const ImVec2 title_size = ImGui::CalcTextSize(title.c_str());
+    const ImVec2 text_size = ImGui::CalcTextSize(description.c_str());
+    ImGui::PopFont();
+
+    const float height = std::floor(68.0f * scale);
+    const float ring = height * 0.41f;
+    const float text_x = height * 1.08f;
+    const ImVec2 full(std::floor(text_x + std::max(title_size.x, text_size.x) +
+                                 height * 0.5f),
+                      height);
+    const ImVec2 pos =
+        CalculateNotificationScreenPosition(screen, full, GetPositionId());
+    if (std::isnan(pos.x) || std::isnan(pos.y)) {
+      return;
+    }
+    const ImVec2 size(std::max(height, std::floor(full.x *
+                                                  notification_draw_progress_)),
+                      height);
+
+    ImGui::SetNextWindowSize(size);
+    ImGui::SetNextWindowPos(pos);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, height * 0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.5f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(66, 66, 66, 255));
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(125, 125, 125, 255));
+    ImGui::Begin("Achievement", nullptr, NOTIFY_TOAST_FLAGS);
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const ImVec2 center(pos.x + height * 0.5f, pos.y + height * 0.5f);
+    DrawRing(list, center, ring);
+    // A side each 1.2 s, turned over in the last fifth of it
+    const float phase =
+        float(xe::Clock::QueryHostUptimeMillis() % 2400) / 1200.0f;
+    const float part = phase - std::floor(phase);
+    const float turn = part < 0.8f ? 0.0f : (part - 0.8f) * 5.0f;
+    const bool trophy = (phase < 1.0f) != (turn > 0.5f);
+    const float squeeze = std::fabs(std::cos(turn * 3.14159265f));
+    if (trophy) {
+      DrawTrophy(list, center, ring * 0.62f, squeeze);
+    } else {
+      DrawX(list, center, ring * 0.62f, squeeze);
+    }
+    if (notification_draw_progress_ > 0.5f) {
+      const float line = title_size.y;
+      const float top = pos.y + (height - 2.0f * line) * 0.5f;
+      const ImU32 white = IM_COL32(255, 255, 255, 255);
+      ImGui::PushFont(nullptr, font_size);
+      list->AddText(ImVec2(pos.x + text_x, top), white, title.c_str());
+      list->AddText(ImVec2(pos.x + text_x, top + line), white,
+                    description.c_str());
+      ImGui::PopFont();
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(4);
+  }
+
+ private:
+  static void DrawRing(ImDrawList* list, const ImVec2& c, float r) {
+    constexpr float kPi = 3.14159265f;
+    list->AddCircleFilled(c, r * 1.06f, IM_COL32(16, 16, 16, 255), 64);
+    const float width = r * 0.2f;
+    const float gap = 0.14f;  // radians, on each side of a quarter
+    for (int i = 0; i < 4; ++i) {
+      // The top left quarter is the first player's
+      const float from = kPi + i * kPi * 0.5f + gap;
+      list->PathArcTo(c, r - width * 0.5f, from, from + kPi * 0.5f - 2 * gap,
+                      24);
+      list->PathStroke(i == 0 ? IM_COL32(160, 240, 60, 255)
+                              : IM_COL32(125, 128, 125, 255),
+                       0, width);
+    }
+  }
+
+  static void DrawTrophy(ImDrawList* list, const ImVec2& c, float r,
+                         float squeeze) {
+    const ImU32 white = IM_COL32(240, 240, 240, 255);
+    const auto at = [&](float x, float y) {
+      return ImVec2(c.x + x * r * squeeze, c.y + y * r);
+    };
+    // The cup, the stem and the foot, then the handles
+    list->AddQuadFilled(at(-0.52f, -0.8f), at(0.52f, -0.8f), at(0.46f, -0.1f),
+                        at(-0.46f, -0.1f), white);
+    list->AddQuadFilled(at(-0.46f, -0.11f), at(0.46f, -0.11f), at(0.15f, 0.3f),
+                        at(-0.15f, 0.3f), white);
+    list->AddQuadFilled(at(-0.15f, 0.29f), at(0.15f, 0.29f), at(0.4f, 0.85f),
+                        at(-0.4f, 0.85f), white);
+    for (const float side : {-1.0f, 1.0f}) {
+      list->AddBezierCubic(at(side * 0.5f, -0.66f), at(side * 1.05f, -0.8f),
+                           at(side * 0.95f, 0.0f), at(side * 0.36f, 0.02f),
+                           white, r * 0.14f);
+    }
+  }
+
+  static void DrawX(ImDrawList* list, const ImVec2& c, float r,
+                    float squeeze) {
+    const ImU32 green = IM_COL32(160, 240, 60, 255);
+    // Two bows, thick in the middle and pointed at the ends
+    for (const float side : {-1.0f, 1.0f}) {
+      constexpr int kSteps = 16;
+      ImVec2 above, below;
+      for (int i = 0; i <= kSteps; ++i) {
+        const float t = float(i) / kSteps * 2.0f - 1.0f;
+        const float x = side * t * 0.9f;
+        const float y = t * 0.75f + 0.18f * (1.0f - t * t);
+        const float half = 0.17f * (1.0f - t * t);
+        const ImVec2 a(c.x + x * r * squeeze, c.y + (y - half - 0.09f) * r);
+        const ImVec2 b(c.x + x * r * squeeze, c.y + (y + half - 0.09f) * r);
+        if (i) {
+          list->AddQuadFilled(above, a, b, below, green);
+        }
+        above = a;
+        below = b;
+      }
+    }
+  }
+};
+
 bool overlay_draw(VkCommandBuffer cmd, VkImage image, uint32_t width,
                   uint32_t height, uint64_t submission_current,
                   uint64_t submission_completed) {
@@ -359,8 +503,7 @@ void libretro_vk_overlay_achievement(const std::string& description,
   std::string title = "Achievement unlocked";
   std::string text = description;
   // Deletes itself when it's done
-  new xe::ui::AchievementNotificationWindow(s_overlay->imgui_drawer.get(),
-                                            title, text, 0, position);
+  new AchievementPopup(s_overlay->imgui_drawer.get(), title, text, position);
   s_overlay->draw_until =
       std::chrono::steady_clock::now() + std::chrono::seconds(15);
 }

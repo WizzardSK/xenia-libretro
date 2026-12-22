@@ -766,13 +766,11 @@ static std::atomic<bool> s_dialog_notices{true};
 // Achievement Position: the popup's position ID (imgui_notification.h), -1
 // where the game asks
 static std::atomic<int> s_achievement_position{-1};
-// Achievement Sound: the file decoded to 48 kHz stereo (loaded when first
-// played, again when it was missing), and how far it has played; retro_run's
-// thread only
-static bool s_achievement_sound = false;
+// The achievement sound: the user's file decoded to 48 kHz stereo when a game
+// starts, or at an achievement when it was not there yet, and how far it has
+// played; the frontend's thread only
 static std::vector<int16_t> s_chime;
 static size_t s_chime_pos = 0;
-static bool s_chime_tried = false;
 
 static std::string xenia_version_string(uint32_t value) {
     const xe::xex2_version v{value};
@@ -1226,13 +1224,6 @@ static void apply_core_options(void) {
         s_achievement_position.store(id, std::memory_order_relaxed);
     }
 
-    if ((v = opt_get(XENIA_OPT_ACHIEVEMENT_SOUND))) {
-        const bool on = strcmp(v, "enabled") == 0;
-        if (on && !s_achievement_sound)
-            s_chime_tried = false;  // the file may have been put there since
-        s_achievement_sound = on;
-    }
-
     // License mask (0=None, 1=Full, -1=All)
     if ((v = opt_get(XENIA_OPT_LICENSE_MASK))) {
         cvars::license_mask = atoi(v);
@@ -1337,14 +1328,11 @@ static void apply_core_options(void) {
 /* ================================================================== */
 /*  Per-frame helpers                                                  */
 /* ================================================================== */
-// The Achievement Sound file, decoded once: system/Xenia-Edge/achievement.*
+// The user's achievement sound, decoded once: system/Xenia-Edge/achievement.*
 static bool chime_load(void) {
     if (!s_chime.empty())
         return true;
-    if (s_chime_tried)
-        return false;
-    s_chime_tried = true;
-    for (const char *ext : { "wav", "mp3", "ogg", "flac" }) {
+    for (const char *ext : { "wav", "mp3", "flac" }) {
         const std::filesystem::path path = xenia_root_dir() / (std::string("achievement.") + ext);
         std::error_code ec;
         if (!std::filesystem::exists(path, ec))
@@ -1355,7 +1343,7 @@ static bool chime_load(void) {
         const std::string name = xe::path_to_utf8(path);
         if (ma_decode_file(name.c_str(), &config, &frames, &pcm) != MA_SUCCESS || !pcm) {
             xenia_log(RETRO_LOG_ERROR, "Achievement Sound: %s could not be decoded\n", name.c_str());
-            return false;
+            continue;
         }
         // At most 10 s
         frames = std::min<ma_uint64>(frames, 48000 * 10);
@@ -1365,7 +1353,7 @@ static bool chime_load(void) {
         xenia_log(RETRO_LOG_INFO, "Achievement Sound: %s, %.1f s\n", name.c_str(), frames / 48000.0);
         return !s_chime.empty();
     }
-    xenia_log(RETRO_LOG_WARN, "Achievement Sound: no achievement.wav, .mp3, .ogg or .flac in %s\n",
+    xenia_log(RETRO_LOG_INFO, "Achievement Sound: no achievement.wav, .mp3 or .flac to play in %s\n",
               xe::path_to_utf8(xenia_root_dir()).c_str());
     return false;
 }
@@ -2199,6 +2187,10 @@ static bool xenia_setup_and_launch(const char *path) {
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
                 s_notice = title + ": " + answer;
             };
+        // The sound now, so the log says whether there is one to play
+        s_chime.clear();
+        s_chime_pos = 0;
+        chime_load();
         // Achievements: handed to retro_run, which draws the standalone's
         // popup into the frame or has RetroArch show it, at the position
         // Achievement Position picks (issue #5)
@@ -2911,9 +2903,11 @@ RETRO_API void retro_run(void) {
         }
         // The standalone's popup drawn into the frame, where the frame is
         // blitted on the GPU; RetroArch's message otherwise
-        // Achievement Sound: from the start for each one
-        if (!achievements.empty() && s_achievement_sound && chime_load())
+        // The achievement sound, from the start for each one
+        if (!achievements.empty() && chime_load()) {
             s_chime_pos = 0;
+            xenia_log(RETRO_LOG_INFO, "Achievement Sound: playing\n");
+        }
         for (const auto &a : achievements) {
             if (libretro_vk_shared_device_active() && lr_graphics &&
                 lr_graphics->presenter() &&
