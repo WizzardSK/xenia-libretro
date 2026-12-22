@@ -599,7 +599,10 @@ def fetch_data_repos():
     if os.path.isfile(vendored_master):
         copy2(vendored_master, os.path.join(compat_dir, "master.json"))
     else:
-        print_warning("vendored master.json not found at " + vendored_master)
+        # Left out of the libretro core with the standalone app
+        # (.upstream-excluded), the only user of this data
+        print("  - no game compatibility data in this tree, skipping")
+        return
 
     compat_repo = "xenia-canary/game-compatibility"
     compat_tag = "game-compatibility"
