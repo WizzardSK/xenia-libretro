@@ -70,6 +70,7 @@ DECLARE_int32(video_standard);
 DECLARE_uint32(kernel_display_gamma_type);
 DECLARE_bool(use_dedicated_xma_thread);
 DECLARE_bool(apply_patches);
+DECLARE_bool(achievement_notification_position_by_game);
 DECLARE_int32(license_mask);
 DECLARE_int32(user_language);
 DECLARE_int32(user_country);
@@ -121,6 +122,7 @@ DECLARE_string(launch_module);
 #include "libretro_hid.h"
 #include "libretro_gamedb.h"
 #include "libretro_disc.h"
+#include "third_party/miniaudio/miniaudio.h"
 
 // The Vulkan functions this file calls on RetroArch's device, from RetroArch's
 // own loader through the HW render interface: the core links no Vulkan loader
@@ -761,6 +763,16 @@ static std::string s_notice;
 static std::vector<std::pair<std::string, uint8_t>> s_achievements;
 // Dialog Notifications: whether an answered dialog is shown as one
 static std::atomic<bool> s_dialog_notices{true};
+// Achievement Position: the popup's position ID (imgui_notification.h), -1
+// where the game asks
+static std::atomic<int> s_achievement_position{-1};
+// Achievement Sound: the file decoded to 48 kHz stereo (loaded when first
+// played, again when it was missing), and how far it has played; retro_run's
+// thread only
+static bool s_achievement_sound = false;
+static std::vector<int16_t> s_chime;
+static size_t s_chime_pos = 0;
+static bool s_chime_tried = false;
 
 static std::string xenia_version_string(uint32_t value) {
     const xe::xex2_version v{value};
@@ -1199,6 +1211,28 @@ static void apply_core_options(void) {
         s_dialog_notices.store(strcmp(v, "disabled") != 0, std::memory_order_relaxed);
     }
 
+    // The game's position always reaches the core, which picks
+    cvars::achievement_notification_position_by_game = true;
+    if ((v = opt_get(XENIA_OPT_ACHIEVEMENT_POSITION))) {
+        static const struct { const char *name; int id; } positions[] = {
+            { "bottom_center", 2 }, { "top_center", 1 }, { "center", 0 },
+            { "top_left", 5 }, { "left", 4 }, { "bottom_left", 6 },
+            { "top_right", 9 }, { "right", 8 }, { "bottom_right", 10 },
+        };
+        int id = -1;
+        for (const auto &p : positions)
+            if (strcmp(v, p.name) == 0)
+                id = p.id;
+        s_achievement_position.store(id, std::memory_order_relaxed);
+    }
+
+    if ((v = opt_get(XENIA_OPT_ACHIEVEMENT_SOUND))) {
+        const bool on = strcmp(v, "enabled") == 0;
+        if (on && !s_achievement_sound)
+            s_chime_tried = false;  // the file may have been put there since
+        s_achievement_sound = on;
+    }
+
     // License mask (0=None, 1=Full, -1=All)
     if ((v = opt_get(XENIA_OPT_LICENSE_MASK))) {
         cvars::license_mask = atoi(v);
@@ -1303,6 +1337,51 @@ static void apply_core_options(void) {
 /* ================================================================== */
 /*  Per-frame helpers                                                  */
 /* ================================================================== */
+// The Achievement Sound file, decoded once: system/Xenia-Edge/achievement.*
+static bool chime_load(void) {
+    if (!s_chime.empty())
+        return true;
+    if (s_chime_tried)
+        return false;
+    s_chime_tried = true;
+    for (const char *ext : { "wav", "mp3", "ogg", "flac" }) {
+        const std::filesystem::path path = xenia_root_dir() / (std::string("achievement.") + ext);
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec))
+            continue;
+        ma_decoder_config config = ma_decoder_config_init(ma_format_s16, 2, 48000);
+        ma_uint64 frames = 0;
+        void *pcm = nullptr;
+        const std::string name = xe::path_to_utf8(path);
+        if (ma_decode_file(name.c_str(), &config, &frames, &pcm) != MA_SUCCESS || !pcm) {
+            xenia_log(RETRO_LOG_ERROR, "Achievement Sound: %s could not be decoded\n", name.c_str());
+            return false;
+        }
+        // At most 10 s
+        frames = std::min<ma_uint64>(frames, 48000 * 10);
+        const int16_t *samples = static_cast<const int16_t *>(pcm);
+        s_chime.assign(samples, samples + frames * 2);
+        ma_free(pcm, nullptr);
+        xenia_log(RETRO_LOG_INFO, "Achievement Sound: %s, %.1f s\n", name.c_str(), frames / 48000.0);
+        return !s_chime.empty();
+    }
+    xenia_log(RETRO_LOG_WARN, "Achievement Sound: no achievement.wav, .mp3, .ogg or .flac in %s\n",
+              xe::path_to_utf8(xenia_root_dir()).c_str());
+    return false;
+}
+
+// Mixed into the game's front left and right channels
+static void chime_mix(int16_t *buffer, size_t frames, unsigned channels) {
+    if (s_chime_pos >= s_chime.size())
+        return;
+    for (size_t f = 0; f < frames && s_chime_pos + 1 < s_chime.size(); f++, s_chime_pos += 2) {
+        for (unsigned c = 0; c < 2; c++) {
+            const int mixed = buffer[f * channels + c] + s_chime[s_chime_pos + c];
+            buffer[f * channels + c] = static_cast<int16_t>(std::clamp(mixed, -32768, 32767));
+        }
+    }
+}
+
 static void update_audio(void) {
     if (!core_state.audio_enabled || !core_state.audio_buffer) return;
     if (!audio_mixer || !core_state.audio_batch_cb) return;
@@ -1322,6 +1401,8 @@ static void update_audio(void) {
     s_sample_carry = exact - static_cast<double>(frames);
     const size_t frame_samples = std::min(frames * s_audio_channels, core_state.audio_buffer_size);
     size_t got = audio_mixer->Mix(core_state.audio_buffer, frame_samples);
+    if (got > 0)
+        chime_mix(core_state.audio_buffer, got / s_audio_channels, s_audio_channels);
     if (got > 0 && s_audio_channels == 6)
         s_audio_multi.batch_int16(core_state.audio_buffer, got / 6, 6,
                                   RETRO_AUDIO_SPEAKER_FRONT_LEFT | RETRO_AUDIO_SPEAKER_FRONT_RIGHT |
@@ -2118,12 +2199,14 @@ static bool xenia_setup_and_launch(const char *path) {
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
                 s_notice = title + ": " + answer;
             };
-        // Achievements: no window for the standalone's popup, so an earned
-        // one is shown by RetroArch (issue #5)
+        // Achievements: handed to retro_run, which draws the standalone's
+        // popup into the frame or has RetroArch show it, at the position
+        // Achievement Position picks (issue #5)
         xe::kernel::xam::achievement_earned_notice =
             [](const std::string &description, uint8_t position) {
+                const int fixed = s_achievement_position.load(std::memory_order_relaxed);
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
-                s_achievements.emplace_back(description, position);
+                s_achievements.emplace_back(description, fixed < 0 ? position : uint8_t(fixed));
             };
         // No window to ask for another disc in: Disc Control answers
         disc::set_notice([](const std::string &text) {
@@ -2828,6 +2911,9 @@ RETRO_API void retro_run(void) {
         }
         // The standalone's popup drawn into the frame, where the frame is
         // blitted on the GPU; RetroArch's message otherwise
+        // Achievement Sound: from the start for each one
+        if (!achievements.empty() && s_achievement_sound && chime_load())
+            s_chime_pos = 0;
         for (const auto &a : achievements) {
             if (libretro_vk_shared_device_active() && lr_graphics &&
                 lr_graphics->presenter() &&
