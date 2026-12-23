@@ -235,7 +235,7 @@ void overlay_destroy_target(OverlayTarget& target) {
 
 // An earned achievement as the console shows it: a dark grey pill, a ring of
 // four quarters with the earning player's lit green, and in its middle an X
-// and a trophy that take turns. Drawn with shapes of our own; the position is
+// on silver and a trophy that take turns. Drawn with shapes of our own; the position is
 // the standalone's popup's. Timed by the clock, not by the frames drawn, as in
 // the video of the console's in issue #5: it opens in half a second, each side
 // stays a second, faded into the next one, and it closes after six.
@@ -305,6 +305,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     if (int(phase) & 1) {
       DrawTrophy(list, center, ring * 0.62f, alpha);
     } else {
+      DrawSilver(list, center, ring * 0.8f, alpha);
       DrawX(list, center, ring * 0.62f, alpha);
     }
     if (open > 0.5f) {
@@ -329,23 +330,55 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     constexpr uint8_t kPlayers[4] = {0, 1, 3, 2};
     constexpr float kPi = 3.14159265f;
     list->AddCircleFilled(c, r * 1.06f, IM_COL32(16, 16, 16, 255), 64);
-    const float width = r * 0.2f;
-    const float gap = 0.14f;  // radians, on each side of a quarter
+    // The gaps between the quarters are straight-sided, as wide at the outer
+    // edge as at the inner one: each quarter ends a fixed distance from the
+    // line through the middle, not at a fixed angle
+    const float outer = r, inner = r * 0.8f;
+    const float half_gap = r * 0.06f;
+    constexpr int kSteps = 24;
     for (int i = 0; i < 4; ++i) {
-      const float from = kPi + i * kPi * 0.5f + gap;
-      list->PathArcTo(c, r - width * 0.5f, from, from + kPi * 0.5f - 2 * gap,
-                      24);
-      list->PathStroke(kPlayers[i] == player ? IM_COL32(160, 240, 60, 255)
-                                             : IM_COL32(125, 128, 125, 255),
-                       width);
+      const float from = kPi + i * kPi * 0.5f, to = from + kPi * 0.5f;
+      const ImU32 color = kPlayers[i] == player ? IM_COL32(160, 240, 60, 255)
+                                                : IM_COL32(125, 128, 125, 255);
+      const float out_from = from + std::asin(half_gap / outer),
+                  out_to = to - std::asin(half_gap / outer);
+      const float in_from = from + std::asin(half_gap / inner),
+                  in_to = to - std::asin(half_gap / inner);
+      ImVec2 prev_out, prev_in;
+      for (int k = 0; k <= kSteps; ++k) {
+        const float t = float(k) / kSteps;
+        const float ao = out_from + (out_to - out_from) * t;
+        const float ai = in_from + (in_to - in_from) * t;
+        const ImVec2 o(c.x + std::cos(ao) * outer, c.y + std::sin(ao) * outer);
+        const ImVec2 n(c.x + std::cos(ai) * inner, c.y + std::sin(ai) * inner);
+        if (k) {
+          list->AddQuadFilled(prev_out, o, n, prev_in, color);
+        }
+        prev_out = o;
+        prev_in = n;
+      }
+    }
+  }
+
+  // The disc behind the X: brushed silver, lighter toward the top left
+  static void DrawSilver(ImDrawList* list, const ImVec2& c, float r,
+                         int alpha) {
+    constexpr int kRings = 12;
+    for (int i = 0; i < kRings; ++i) {
+      const float t = float(i) / kRings;  // 0 at the edge, toward the light
+      const float radius = r * (1.0f - t * 0.85f);
+      const ImVec2 at(c.x - r * 0.25f * t, c.y - r * 0.3f * t);
+      const int v = int(150.0f + 90.0f * t);
+      list->AddCircleFilled(at, radius, IM_COL32(v, v, v + 4, alpha), 48);
     }
   }
 
   static void DrawTrophy(ImDrawList* list, const ImVec2& c, float r,
                          int alpha) {
     const ImU32 white = IM_COL32(240, 240, 240, alpha);
+    // As narrow as the console's: 0.8 of its height across
     const auto at = [&](float x, float y) {
-      return ImVec2(c.x + x * r, c.y + y * r);
+      return ImVec2(c.x + x * r * 0.8f, c.y + y * r);
     };
     // The cup, the stem and the foot, then the handles
     list->AddQuadFilled(at(-0.52f, -0.8f), at(0.52f, -0.8f), at(0.46f, -0.1f),

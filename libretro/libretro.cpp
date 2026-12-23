@@ -2193,10 +2193,11 @@ static bool xenia_setup_and_launch(const char *path) {
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
                 s_notice = title + ": " + answer;
             };
-        // The sound now, so the log says whether there is one to play
+        // The sound now, so the log says whether there is one to play; at
+        // its end, so it waits for the first achievement
         s_chime.clear();
-        s_chime_pos = 0;
         chime_load();
+        s_chime_pos = s_chime.size();
         // Achievements: handed to retro_run, which draws the standalone's
         // popup into the frame or has RetroArch show it, at the position
         // Achievement Position picks (issue #5)
