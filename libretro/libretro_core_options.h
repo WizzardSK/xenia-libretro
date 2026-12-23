@@ -502,7 +502,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "xenia_achievement_position",
         "Achievement Position",
         "Achievement Position",
-        "The location of the achievement notification. Under Vulkan, this will look similar to the console's notification. Per Title: where the game asks for it, the bottom center when it doesn't.",
+        "The location of the achievement notification. Under Vulkan, this will look similar to the console's notification. The \"Per Title\" option will display the notification wherever the title asks for it, but will default to the bottom-center if it doesn't specify.",
         NULL,
         "Emulation",
         {

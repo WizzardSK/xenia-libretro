@@ -195,8 +195,10 @@ class AchievementBackendInterface {
 
 // Without a window (the libretro core): an earned achievement, as
 // "<gamerscore>G - <name>", to show on the frontend's screen. Set by the
-// core; called from the title's thread.
-extern std::function<void(const std::string&, uint8_t position)>
+// core; called from the title's thread. user_index is the player's, or not
+// below XUserMaxUserCount when it isn't known.
+extern std::function<void(const std::string&, uint8_t position,
+                          uint8_t user_index)>
     achievement_earned_notice;
 
 class AchievementManager {
@@ -222,7 +224,8 @@ class AchievementManager {
 
  private:
   bool DoesAchievementExist(const uint32_t achievement_id) const;
-  void ShowAchievementEarnedNotification(const Achievement* achievement) const;
+  void ShowAchievementEarnedNotification(const Achievement* achievement,
+                                         uint8_t user_index) const;
 
   // This contains all backends with exception of default storage.
   std::vector<std::unique_ptr<AchievementBackendInterface>>

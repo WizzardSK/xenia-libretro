@@ -38,7 +38,7 @@ namespace xe {
 namespace kernel {
 namespace xam {
 
-std::function<void(const std::string&, uint8_t position)>
+std::function<void(const std::string&, uint8_t position, uint8_t user_index)>
     achievement_earned_notice;
 
 
@@ -93,7 +93,10 @@ void AchievementManager::EarnAchievement(const uint64_t xuid,
     // Something went really wrong!
     return;
   }
-  ShowAchievementEarnedNotification(&achievement.value());
+  ShowAchievementEarnedNotification(
+      &achievement.value(),
+      kernel_state()->xam_state()->profile_manager()->GetUserIndexAssignedToProfile(
+          xuid));
 }
 
 void AchievementManager::LoadTitleAchievements(const uint64_t xuid) const {
@@ -151,7 +154,7 @@ bool AchievementManager::DoesAchievementExist(
 }
 
 void AchievementManager::ShowAchievementEarnedNotification(
-    const Achievement* achievement) const {
+    const Achievement* achievement, uint8_t user_index) const {
   const std::string description =
       fmt::format("{}G - {}", achievement->gamerscore,
                   xe::to_utf8(achievement->achievement_name));
@@ -168,7 +171,7 @@ void AchievementManager::ShowAchievementEarnedNotification(
     // achievement (NNshi, Mushihimesama Futari).
     XELOGI("Achievement earned: {}", description);
     if (achievement_earned_notice) {
-      achievement_earned_notice(description, position);
+      achievement_earned_notice(description, position, user_index);
     }
     return;
   }

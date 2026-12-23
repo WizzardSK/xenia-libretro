@@ -759,8 +759,14 @@ static const char *opt_get(const char *key) {
 // thread, shown by retro_run on RetroArch's screen
 static std::mutex s_notice_mutex;
 static std::string s_notice;
-// Earned achievements and where the title wants them, for retro_run
-static std::vector<std::pair<std::string, uint8_t>> s_achievements;
+// Earned achievements, where the title wants them and whose they are, for
+// retro_run
+struct EarnedAchievement {
+    std::string text;
+    uint8_t position;
+    uint8_t user_index;
+};
+static std::vector<EarnedAchievement> s_achievements;
 // Dialog Notifications: whether an answered dialog is shown as one
 static std::atomic<bool> s_dialog_notices{true};
 // Achievement Position: the popup's position ID (imgui_notification.h), -1
@@ -2195,10 +2201,10 @@ static bool xenia_setup_and_launch(const char *path) {
         // popup into the frame or has RetroArch show it, at the position
         // Achievement Position picks (issue #5)
         xe::kernel::xam::achievement_earned_notice =
-            [](const std::string &description, uint8_t position) {
+            [](const std::string &description, uint8_t position, uint8_t user_index) {
                 const int fixed = s_achievement_position.load(std::memory_order_relaxed);
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
-                s_achievements.emplace_back(description, fixed < 0 ? position : uint8_t(fixed));
+                s_achievements.push_back({description, fixed < 0 ? position : uint8_t(fixed), user_index});
             };
         // No window to ask for another disc in: Disc Control answers
         disc::set_notice([](const std::string &text) {
@@ -2895,7 +2901,7 @@ RETRO_API void retro_run(void) {
         xenia_do_pending_launch();
     {
         std::string notice;
-        std::vector<std::pair<std::string, uint8_t>> achievements;
+        std::vector<EarnedAchievement> achievements;
         {
             std::lock_guard<std::mutex> lock(s_notice_mutex);
             notice.swap(s_notice);
@@ -2913,9 +2919,9 @@ RETRO_API void retro_run(void) {
                 lr_graphics->presenter() &&
                 libretro_vk_overlay_init(lr_graphics->presenter(),
                                          lr_graphics->provider())) {
-                libretro_vk_overlay_achievement(a.first, a.second);
+                libretro_vk_overlay_achievement(a.text, a.position, a.user_index);
             } else {
-                notice = "Achievement unlocked: " + a.first;
+                notice = "Achievement unlocked: " + a.text;
             }
         }
         libretro_vk_overlay_run_ui();

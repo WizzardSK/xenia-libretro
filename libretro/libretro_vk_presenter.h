@@ -65,7 +65,7 @@ namespace ui { class GraphicsProvider; }
 bool libretro_vk_overlay_init(xe::ui::Presenter* presenter,
                               xe::ui::GraphicsProvider* provider);
 void libretro_vk_overlay_achievement(const std::string& description,
-                                     uint8_t position);
+                                     uint8_t position, uint8_t user_index);
 // The drawer's deferred UI work, once a frame
 void libretro_vk_overlay_run_ui();
 // Before an image of the frame is destroyed
