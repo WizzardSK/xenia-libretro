@@ -32,6 +32,9 @@
 #include "libretro_core_options.h"
 #include "libretro_vfs.h"
 
+// ZArchive's open hook (third_party/CMakeLists.txt), at global scope
+extern std::streambuf* (*zarchive_open_hook)(const std::filesystem::path& path);
+
 // Xenia headers
 #include "xenia/xbox.h"
 #include "xenia/emulator.h"
@@ -1925,7 +1928,6 @@ static bool d3d12_available(void) {
 // (zarchive_open_hook, compiled into ZArchive by third_party/CMakeLists.txt).
 // ZArchive seeks to each block and reads it whole, so a read bigger than the
 // buffer goes straight to the FILE.
-extern std::streambuf* (*zarchive_open_hook)(const std::filesystem::path& path);
 
 namespace {
 class FrontendStreamBuf final : public std::streambuf {
