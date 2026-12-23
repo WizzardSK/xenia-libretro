@@ -682,11 +682,42 @@ endif()
 # ==============================================================================
 # zarchive
 # ==============================================================================
+# zarchivereader.cpp is compiled from a copy with an open hook: a function
+# the libretro core sets (zarchive_open_hook) can hand the reader a stream for
+# a path, so a .zar at a path only RetroArch opens (Android's saf://) is read
+# through RetroArch's VFS. ZArchive keeps the file in a std::ifstream; the
+# stream replaces its buffer. The copy fails the configure when upstream's
+# code around the edits changes, rather than building without the hook.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/zarchive/src/zarchivereader.cpp" ZAR_READER)
+string(REPLACE "\r\n" "\n" ZAR_READER "${ZAR_READER}")
+foreach(ZAR_EDIT
+    "#include <fstream>\n=>>#include <fstream>\n#include <memory>\n\nstd::streambuf* (*zarchive_open_hook)(const std::filesystem::path& path) = nullptr;\n"
+    "\tstd::ifstream file;\n\tfile.open(path, std::ios_base::in | std::ios_base::binary);\n\tif (!file.is_open())\n\t\treturn nullptr;\n=>>\tstd::ifstream file;\n\tstd::unique_ptr<std::streambuf> hooked(zarchive_open_hook ? zarchive_open_hook(path) : nullptr);\n\tif (hooked)\n\t\tfile.std::basic_ios<char>::rdbuf(hooked.get());\n\telse\n\t{\n\t\tfile.open(path, std::ios_base::in | std::ios_base::binary);\n\t\tif (!file.is_open())\n\t\t\treturn nullptr;\n\t}\n"
+    "\treturn cfs;\n}=>>\tif (hooked)\n\t\tcfs->m_file.std::basic_ios<char>::rdbuf(hooked.release()); // (a move leaves the ifstream on its own filebuf)\n\treturn cfs;\n}"
+    "ZArchiveReader::~ZArchiveReader()\n{\n\n}=>>ZArchiveReader::~ZArchiveReader()\n{\n\tstd::streambuf* buffer = m_file.std::basic_ios<char>::rdbuf();\n\tif (buffer != m_file.rdbuf())\n\t\tdelete buffer;\n}")
+  # (old=>>new; the code has semicolons, so no CMake list)
+  string(FIND "${ZAR_EDIT}" "=>>" ZAR_BAR)
+  string(SUBSTRING "${ZAR_EDIT}" 0 ${ZAR_BAR} ZAR_OLD)
+  math(EXPR ZAR_BAR "${ZAR_BAR} + 3")
+  string(SUBSTRING "${ZAR_EDIT}" ${ZAR_BAR} -1 ZAR_NEW)
+  string(FIND "${ZAR_READER}" "${ZAR_OLD}" ZAR_AT)
+  if(ZAR_AT EQUAL -1)
+    message(FATAL_ERROR "zarchivereader.cpp changed: the open hook's edit no longer applies:\n${ZAR_OLD}")
+  endif()
+  string(REPLACE "${ZAR_OLD}" "${ZAR_NEW}" ZAR_READER "${ZAR_READER}")
+endforeach()
+# (rewritten only when it changes, so a reconfigure doesn't rebuild it)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/zarchive/zarchivereader.cpp.new" "${ZAR_READER}")
+configure_file("${CMAKE_CURRENT_BINARY_DIR}/zarchive/zarchivereader.cpp.new"
+  "${CMAKE_CURRENT_BINARY_DIR}/zarchive/zarchivereader.cpp" COPYONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/zarchive/src/zarchivereader.cpp")
+
 add_library(zarchive STATIC
   zarchive/include/zarchive/zarchivecommon.h
   zarchive/include/zarchive/zarchivereader.h
   zarchive/include/zarchive/zarchivewriter.h
-  zarchive/src/zarchivereader.cpp
+  "${CMAKE_CURRENT_BINARY_DIR}/zarchive/zarchivereader.cpp"
   zarchive/src/zarchivewriter.cpp
   zarchive/src/sha_256.c
   zarchive/src/sha_256.h
