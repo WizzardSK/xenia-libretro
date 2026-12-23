@@ -4,7 +4,7 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 
 ## December 2026
 
-- Android: Xbox 360 disc images (`.iso`) in a folder RetroArch reaches through Android's storage access (an SD card, a saf:// path) start: the core reads them through RetroArch's VFS. Until now the launch failed and RetroArch stopped responding (SecondarySamuel). Executables, packages and original Xbox games still need an ordinary path.
+- Android: games in a folder RetroArch reaches through Android's storage access (an SD card, a saf:// path) start: disc images (`.iso`, original Xbox ones too), executables (`.xex` with the game's folder) and STFS/GOD packages are read through RetroArch's VFS. Until now the launch failed and RetroArch stopped responding (SecondarySamuel). `.zar` archives still need an ordinary path.
 - Windows builds from the libretro buildbot build again: the music from host media apps that Xenia Edge 20261208.0 brought needs C++/WinRT headers, which the buildbot's Windows toolchain lacks, so those builds go without it (as on Linux, Android and macOS). The Windows builds from this repository's own CI keep it.
 
 ## November 2026

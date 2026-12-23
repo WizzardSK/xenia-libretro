@@ -13,6 +13,7 @@
 #include "xenia/base/string.h"
 
 #include <dirent.h>
+#include <mutex>
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
@@ -106,24 +107,9 @@ std::filesystem::path GetUserFolder() {
   return std::filesystem::path(home) / ".local" / "share";
 }
 
-FILE* (*open_file_hook)(const char* path, const char* mode) = nullptr;
-
-// An RFC 3986 scheme followed by "://"
-static bool HasScheme(const char* path) {
-  if (!((*path >= 'a' && *path <= 'z') || (*path >= 'A' && *path <= 'Z'))) {
-    return false;
-  }
-  const char* p = path + 1;
-  while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-         (*p >= '0' && *p <= '9') || *p == '+' || *p == '-' || *p == '.') {
-    ++p;
-  }
-  return p[0] == ':' && p[1] == '/' && p[2] == '/';
-}
-
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode) {
-  if (open_file_hook && HasScheme(path.c_str())) {
-    return open_file_hook(path.c_str(), std::string(mode).c_str());
+  if (IsFrontendPath(path)) {
+    return frontend_file_system->open(path.c_str(), std::string(mode).c_str());
   }
   return fopen(path.c_str(), std::string(mode).c_str());
 }
@@ -237,8 +223,55 @@ class PosixFileHandle : public FileHandle {
   bool append_only_ = false;
 };
 
+// A frontend path's file (frontend_file_system), read only: one stream, read
+// at an offset under a lock, as the descriptor's pread would.
+class FrontendFileHandle : public FileHandle {
+ public:
+  FrontendFileHandle(std::filesystem::path path, FILE* file)
+      : FileHandle(std::move(path)), file_(file) {}
+  ~FrontendFileHandle() override { fclose(file_); }
+  bool Read(size_t file_offset, void* buffer, size_t buffer_length,
+            size_t* out_bytes_read) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    *out_bytes_read = 0;
+    if (!Seek(file_, int64_t(file_offset), SEEK_SET)) {
+      return false;
+    }
+    *out_bytes_read = fread(buffer, 1, buffer_length, file_);
+    return *out_bytes_read == buffer_length || !ferror(file_);
+  }
+  bool Write(size_t file_offset, const void* buffer, size_t buffer_length,
+             size_t* out_bytes_written) override {
+    *out_bytes_written = 0;
+    return false;
+  }
+  bool SetLength(size_t length) override { return false; }
+  bool SetTimes(uint64_t create_timestamp, uint64_t access_timestamp,
+                uint64_t write_timestamp) override {
+    return false;
+  }
+  void Flush() override {}
+
+ private:
+  FILE* file_;
+  std::mutex mutex_;
+};
+
 std::unique_ptr<FileHandle> FileHandle::OpenExisting(
     const std::filesystem::path& path, uint32_t desired_access) {
+  if (IsFrontendPath(path)) {
+    // Content the frontend hands over is read, never written.
+    if (desired_access &
+        (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
+         FileAccess::kFileAppendData | FileAccess::kGenericAll)) {
+      return nullptr;
+    }
+    FILE* file = frontend_file_system->open(path.c_str(), "rb");
+    if (!file) {
+      return nullptr;
+    }
+    return std::make_unique<FrontendFileHandle>(path, file);
+  }
   // O_RDONLY/O_WRONLY/O_RDWR are a 2-bit access mode, not OR-able flags.
   // Reduce to read/write intent, then pick the mode. kGenericExecute has no
   // POSIX open equivalent and falls back to read.
@@ -281,6 +314,18 @@ std::unique_ptr<FileHandle> FileHandle::OpenExisting(
 
 std::optional<FileInfo> GetInfo(const std::filesystem::path& path) {
   FileInfo info{};
+  if (IsFrontendPath(path)) {
+    bool is_directory = false;
+    uint64_t size = 0;
+    if (!frontend_file_system->stat(path.c_str(), &is_directory, &size)) {
+      return {};
+    }
+    info.type = is_directory ? FileInfo::Type::kDirectory : FileInfo::Type::kFile;
+    info.total_size = is_directory ? 0 : size_t(size);
+    info.path = path.parent_path();
+    info.name = path.filename();
+    return std::move(info);
+  }
   struct stat st;
   if (stat(path.c_str(), &st) == 0) {
     if (S_ISDIR(st.st_mode)) {
@@ -305,6 +350,29 @@ namespace internal {
 
 std::vector<FileInfo> ListFilesUnsorted(const std::filesystem::path& path) {
   std::vector<FileInfo> result;
+
+  if (IsFrontendPath(path)) {
+    struct Listing {
+      const std::filesystem::path* path;
+      std::vector<FileInfo>* result;
+    } listing{&path, &result};
+    frontend_file_system->list(
+        path.c_str(), &listing,
+        [](void* context, const char* name, bool is_directory, uint64_t size) {
+          auto& listing = *static_cast<Listing*>(context);
+          if (!strcmp(name, ".") || !strcmp(name, "..")) {
+            return;
+          }
+          FileInfo info{};
+          info.name = name;
+          info.path = *listing.path;
+          info.type = is_directory ? FileInfo::Type::kDirectory
+                                   : FileInfo::Type::kFile;
+          info.total_size = is_directory ? 0 : size_t(size);
+          listing.result->push_back(std::move(info));
+        });
+    return result;
+  }
 
   DIR* dir = opendir(path.c_str());
   if (!dir) {

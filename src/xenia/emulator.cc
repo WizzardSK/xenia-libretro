@@ -749,9 +749,14 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
 // Whether a disc image holds an original Xbox game rather than an Xbox 360
 // one, from the executables in its root.
 static bool IsXboxOriginalDisc(const std::filesystem::path& path) {
-  auto mmap = xe::MappedMemory::Open(path, xe::MappedMemory::Mode::kRead);
-  return mmap &&
-         vfs::FindXboxOriginalXbe(mmap->data(), mmap->size()).has_value();
+  auto source = vfs::DiscSource::Open(path);
+  if (!source) {
+    return false;
+  }
+  if (auto mmap = source->mmap()) {
+    return vfs::FindXboxOriginalXbe(mmap->data(), mmap->size()).has_value();
+  }
+  return vfs::FindXboxOriginalXbe(*source).has_value();
 }
 
 X_STATUS Emulator::LaunchPath(const std::filesystem::path& path,
@@ -779,9 +784,11 @@ X_STATUS Emulator::LaunchPath(const std::filesystem::path& path,
     return LaunchDiscPackage(path, package_path);
   }
 
-  // A folder is an indie game's extracted package.
-  std::error_code ec;
-  if (std::filesystem::is_directory(path, ec)) {
+  // A folder is an indie game's extracted package. GetInfo: a frontend's
+  // path (saf://) too.
+  auto path_info = xe::filesystem::GetInfo(path);
+  if (path_info &&
+      path_info->type == xe::filesystem::FileInfo::Type::kDirectory) {
     return LaunchIndieGame(path);
   }
 

@@ -11,6 +11,7 @@
 #include "libretro_vfs.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 
@@ -82,6 +83,58 @@ FILE *xenia_vfs_open(const char *path, const char *mode) {
 #endif
     if (!f) vfs->close(h);
     return f;
+}
+#endif
+
+#if !defined(_WIN32)
+/* A file's size from the open file: VFS v3's stat gives it as 32 bits, and
+ * disc images are bigger. -1 when it can't be opened. */
+static int64_t vfs_file_size(const char *path) {
+    struct retro_vfs_file_handle *h = vfs->open(path, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
+    int64_t size;
+    if (!h) return -1;
+    size = vfs->size(h);
+    vfs->close(h);
+    return size;
+}
+
+bool xenia_vfs_stat(const char *path, bool *is_directory, uint64_t *size) {
+    const int flags = vfs->stat(path, NULL);
+    if (!(flags & RETRO_VFS_STAT_IS_VALID)) return false;
+    *is_directory = (flags & RETRO_VFS_STAT_IS_DIRECTORY) != 0;
+    *size = 0;
+    if (!*is_directory) {
+        const int64_t n = vfs_file_size(path);
+        if (n > 0) *size = (uint64_t)n;
+    }
+    return true;
+}
+
+bool xenia_vfs_list(const char *path, void *context,
+                    void (*entry)(void *context, const char *name, bool is_directory, uint64_t size)) {
+    struct retro_vfs_dir_handle *dir = vfs->opendir(path, true);
+    if (!dir) return false;
+    while (vfs->readdir(dir)) {
+        const char *name = vfs->dirent_get_name(dir);
+        const bool is_directory = vfs->dirent_is_dir(dir);
+        uint64_t size = 0;
+        if (!name) continue;
+        if (!is_directory) {
+            /* path/name: a saf:// path takes a child's name after a slash */
+            const size_t length = strlen(path) + 1 + strlen(name) + 1;
+            char *child = (char *)malloc(length);
+            if (child) {
+                int64_t n;
+                snprintf(child, length, "%s/%s", path, name);
+                n = vfs_file_size(child);
+                if (n > 0) size = (uint64_t)n;
+                free(child);
+            }
+        }
+        entry(context, name, is_directory, size);
+    }
+    vfs->closedir(dir);
+    return true;
 }
 #endif
 

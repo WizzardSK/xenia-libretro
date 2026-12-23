@@ -40,10 +40,17 @@ class DiscSource {
 // GdfxFindPartition, reading only the sector each likely offset names.
 std::optional<GdfxPartitionInfo> GdfxFindPartition(DiscSource& source);
 
-// The XEX at the root of the image's game partition (default.xex), read
-// whole: what ExtractIsoMetadata reads of a mapped image.
+// A file in the root of the image's game partition.
+std::optional<GdfxFileLocation> GdfxFindRootFile(DiscSource& source,
+                                                 const char* filename);
+
+// That file read whole (default.xex: what ExtractIsoMetadata reads of a mapped
+// image).
 std::optional<std::vector<uint8_t>> GdfxReadRootFile(DiscSource& source,
                                                      const char* filename);
+
+// FindXboxOriginalXbe: default.xbe, on a disc without a default.xex.
+std::optional<GdfxFileLocation> FindXboxOriginalXbe(DiscSource& source);
 
 }  // namespace vfs
 }  // namespace xe

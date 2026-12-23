@@ -16,6 +16,7 @@
 
 #include "third_party/fmt/include/fmt/format.h"
 #include "xenia/base/byte_order.h"
+#include "xenia/base/filesystem.h"
 #include "xenia/kernel/util/xex2_info.h"
 #include "xenia/kernel/util/xex2_util.h"
 
@@ -237,15 +238,17 @@ std::optional<XexMetadata> ExtractXexMetadata(const uint8_t* data,
 
 std::optional<XexMetadata> ExtractXexMetadata(
     const std::filesystem::path& path) {
-  std::ifstream file(path, std::ios::binary);
+  // Through FileHandle, which also opens a frontend's path (saf://).
+  auto file = xe::filesystem::FileHandle::OpenExisting(
+      path, xe::filesystem::FileAccess::kGenericRead);
   if (!file) {
     return std::nullopt;
   }
 
   xex2_header base_header;
-  file.read(reinterpret_cast<char*>(&base_header), sizeof(base_header));
-  if (!file ||
-      file.gcount() < static_cast<std::streamsize>(sizeof(base_header))) {
+  size_t bytes_read = 0;
+  if (!file->Read(0, &base_header, sizeof(base_header), &bytes_read) ||
+      bytes_read < sizeof(base_header)) {
     return std::nullopt;
   }
 
@@ -260,9 +263,8 @@ std::optional<XexMetadata> ExtractXexMetadata(
   }
 
   std::vector<uint8_t> header_data(header_size);
-  file.seekg(0);
-  file.read(reinterpret_cast<char*>(header_data.data()), header_size);
-  if (!file || file.gcount() < static_cast<std::streamsize>(header_size)) {
+  if (!file->Read(0, header_data.data(), header_size, &bytes_read) ||
+      bytes_read < header_size) {
     return std::nullopt;
   }
 

@@ -42,10 +42,12 @@ XContentContainerDevice::CreateContentDevice(
       !header->content_header.is_magic_valid()) {
     return nullptr;
   }
-  const uintmax_t file_size = std::filesystem::file_size(host_path, ec);
-  if (ec) {
+  // GetInfo: a frontend's path (saf://) too.
+  const auto file_info = xe::filesystem::GetInfo(host_path);
+  if (!file_info) {
     return nullptr;
   }
+  const uintmax_t file_size = file_info->total_size;
 
   switch (header->content_metadata.volume_type) {
     case XContentVolumeType::kStfs:
@@ -138,13 +140,9 @@ bool XContentContainerDevice::Initialize() {
 std::unique_ptr<XContentContainerHeader>
 XContentContainerDevice::ReadContainerHeader(
     const std::filesystem::path& file_path) {
-  std::error_code ec;
-  if (!std::filesystem::exists(file_path, ec)) {
-    return {};
-  }
-
-  const uint64_t file_size = std::filesystem::file_size(file_path, ec);
-  if (ec || file_size < sizeof(XContentContainerHeader)) {
+  // GetInfo: a frontend's path (saf://) too.
+  const auto file_info = xe::filesystem::GetInfo(file_path);
+  if (!file_info || file_info->total_size < sizeof(XContentContainerHeader)) {
     return {};
   }
 

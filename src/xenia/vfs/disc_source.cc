@@ -108,8 +108,8 @@ std::optional<GdfxPartitionInfo> GdfxFindPartition(DiscSource& source) {
   return std::nullopt;
 }
 
-std::optional<std::vector<uint8_t>> GdfxReadRootFile(DiscSource& source,
-                                                     const char* filename) {
+std::optional<GdfxFileLocation> GdfxFindRootFile(DiscSource& source,
+                                                 const char* filename) {
   auto partition = GdfxFindPartition(source);
   if (!partition) {
     return std::nullopt;
@@ -123,6 +123,23 @@ std::optional<std::vector<uint8_t>> GdfxReadRootFile(DiscSource& source,
   auto location = detail::GdfxFindFileInDirectory(
       nullptr, 0, partition->game_offset, root.data(), root.size(), 0,
       filename, std::strlen(filename), 0);
+  if (!location || location->offset > source.size() ||
+      source.size() - location->offset < location->length) {
+    return std::nullopt;
+  }
+  return location;
+}
+
+std::optional<GdfxFileLocation> FindXboxOriginalXbe(DiscSource& source) {
+  if (GdfxFindRootFile(source, "default.xex")) {
+    return std::nullopt;
+  }
+  return GdfxFindRootFile(source, "default.xbe");
+}
+
+std::optional<std::vector<uint8_t>> GdfxReadRootFile(DiscSource& source,
+                                                     const char* filename) {
+  auto location = GdfxFindRootFile(source, filename);
   if (!location) {
     return std::nullopt;
   }

@@ -1924,8 +1924,10 @@ RETRO_API void retro_set_environment(retro_environment_t cb) {
     // Content at a path only RetroArch can open (Android's saf://) is read
     // through its VFS
 #if !defined(_WIN32)
+    static const xe::filesystem::FrontendFileSystem frontend_file_system = {
+        xenia_vfs_open, xenia_vfs_stat, xenia_vfs_list};
     if (xenia_vfs_init(cb))
-        xe::filesystem::open_file_hook = xenia_vfs_open;
+        xe::filesystem::frontend_file_system = &frontend_file_system;
 #else
     xenia_vfs_init(cb);
 #endif
