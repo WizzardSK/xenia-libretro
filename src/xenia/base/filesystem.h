@@ -82,6 +82,11 @@ std::string ReadAllText(const std::filesystem::path& path);
 // This behaves like fopen and the returned handle can be used with stdio.
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode);
 
+// Opens a path with a scheme ("saf://...") on POSIX: a libretro frontend's
+// file through its VFS, as a FILE* stdio reads. Unset, such a path goes to
+// fopen as any other.
+extern FILE* (*open_file_hook)(const char* path, const char* mode);
+
 // Wrapper for the 64-bit version of fseek, returns true on success.
 bool Seek(FILE* file, int64_t offset, int origin);
 

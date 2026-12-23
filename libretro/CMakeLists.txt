@@ -10,6 +10,7 @@ add_library(xenia-libretro SHARED
   libretro_vk_presenter.cc
   libretro_gamedb.cc
   libretro_disc.cc
+  libretro_vfs.c
 )
 
 # The frame rate unlock list (libretro/data), carried inside the core and

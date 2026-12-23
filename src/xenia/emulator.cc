@@ -658,14 +658,17 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
     return FileSignatureType::Unknown;
   }
 
-  std::error_code size_error;
-  const uint64_t file_size = std::filesystem::file_size(path, size_error);
+  // The size from the open file: a frontend path (a libretro core's saf://)
+  // opens through xe::filesystem::OpenFile only
+  int64_t file_size = -1;
+  if (xe::filesystem::Seek(file, 0, SEEK_END)) {
+    file_size = xe::filesystem::Tell(file);
+  }
   constexpr int64_t header_size = 4;
 
-  if (size_error || file_size < header_size) {
-    XELOGE("{}: {} has no size to read ({} bytes, {})", __func__,
-           xe::strip_pii(xe::path_to_utf8(path)), file_size,
-           size_error.message());
+  if (file_size < header_size || !xe::filesystem::Seek(file, 0, SEEK_SET)) {
+    XELOGE("{}: {} has no size to read ({} bytes)", __func__,
+           xe::strip_pii(xe::path_to_utf8(path)), file_size);
     fclose(file);
     return FileSignatureType::Unknown;
   }
@@ -714,6 +717,9 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
   }
 
   file = xe::filesystem::OpenFile(path, "rb");
+  if (!file) {
+    return FileSignatureType::Unknown;
+  }
   xe::filesystem::Seek(file, -header_size, SEEK_END);
   fread(file_magic, 1, header_size, file);
   fclose(file);

@@ -29,6 +29,7 @@
 #include "libretro_d3d12.h"
 #endif
 #include "libretro_core_options.h"
+#include "libretro_vfs.h"
 
 // Xenia headers
 #include "xenia/xbox.h"
@@ -1920,6 +1921,14 @@ static bool d3d12_available(void) {
 RETRO_API void retro_set_environment(retro_environment_t cb) {
     core_state.environ_cb = cb;
     disc::set_environment(cb);
+    // Content at a path only RetroArch can open (Android's saf://) is read
+    // through its VFS
+#if !defined(_WIN32)
+    if (xenia_vfs_init(cb))
+        xe::filesystem::open_file_hook = xenia_vfs_open;
+#else
+    xenia_vfs_init(cb);
+#endif
 
     struct retro_log_callback log_cb;
     if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_cb)) {

@@ -106,7 +106,25 @@ std::filesystem::path GetUserFolder() {
   return std::filesystem::path(home) / ".local" / "share";
 }
 
+FILE* (*open_file_hook)(const char* path, const char* mode) = nullptr;
+
+// An RFC 3986 scheme followed by "://"
+static bool HasScheme(const char* path) {
+  if (!((*path >= 'a' && *path <= 'z') || (*path >= 'A' && *path <= 'Z'))) {
+    return false;
+  }
+  const char* p = path + 1;
+  while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+         (*p >= '0' && *p <= '9') || *p == '+' || *p == '-' || *p == '.') {
+    ++p;
+  }
+  return p[0] == ':' && p[1] == '/' && p[2] == '/';
+}
+
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode) {
+  if (open_file_hook && HasScheme(path.c_str())) {
+    return open_file_hook(path.c_str(), std::string(mode).c_str());
+  }
   return fopen(path.c_str(), std::string(mode).c_str());
 }
 
