@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -324,6 +325,35 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
   }
 
  private:
+  // A colour lit from the top left, as the console's: lighter there, darker
+  // toward the bottom right
+  static ImU32 Shade(const ImVec2& c, float r, const ImVec2& p,
+                     const int base[3], int alpha) {
+    const float k = std::clamp(
+        0.5f - 0.5f * ((p.x - c.x) + (p.y - c.y)) / (r * 1.414f), 0.0f, 1.0f);
+    const float f = 0.68f + 0.5f * k;
+    const auto v = [&](int x) { return std::min(255, int(x * f)); };
+    return IM_COL32(v(base[0]), v(base[1]), v(base[2]), alpha);
+  }
+
+  // A quad with each corner shaded on its own, so the colour runs across it
+  static void QuadShaded(ImDrawList* list, const ImVec2& c, float r,
+                         std::initializer_list<ImVec2> q, const int base[3],
+                         int alpha) {
+    const ImVec2 uv = list->_Data->TexUvWhitePixel;
+    const ImDrawIdx i0 = ImDrawIdx(list->_VtxCurrentIdx);
+    list->PrimReserve(6, 4);
+    for (const ImVec2& p : q) {
+      list->PrimWriteVtx(p, uv, Shade(c, r, p, base, alpha));
+    }
+    list->PrimWriteIdx(i0);
+    list->PrimWriteIdx(ImDrawIdx(i0 + 1));
+    list->PrimWriteIdx(ImDrawIdx(i0 + 2));
+    list->PrimWriteIdx(i0);
+    list->PrimWriteIdx(ImDrawIdx(i0 + 2));
+    list->PrimWriteIdx(ImDrawIdx(i0 + 3));
+  }
+
   static void DrawRing(ImDrawList* list, const ImVec2& c, float r,
                        uint8_t player) {
     // Clockwise from the top left: the first, second, fourth and third player
@@ -334,12 +364,13 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     // edge as at the inner one: each quarter ends a fixed distance from the
     // line through the middle, not at a fixed angle
     const float outer = r, inner = r * 0.8f;
-    const float half_gap = r * 0.06f;
+    const float half_gap = r * 0.09f;
     constexpr int kSteps = 24;
     for (int i = 0; i < 4; ++i) {
       const float from = kPi + i * kPi * 0.5f, to = from + kPi * 0.5f;
-      const ImU32 color = kPlayers[i] == player ? IM_COL32(160, 240, 60, 255)
-                                                : IM_COL32(125, 128, 125, 255);
+      // The earning player's quarter green, the others silver
+      static constexpr int kGreen[3] = {140, 212, 50}, kGrey[3] = {150, 152, 150};
+      const int* base = kPlayers[i] == player ? kGreen : kGrey;
       const float out_from = from + std::asin(half_gap / outer),
                   out_to = to - std::asin(half_gap / outer);
       const float in_from = from + std::asin(half_gap / inner),
@@ -352,7 +383,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
         const ImVec2 o(c.x + std::cos(ao) * outer, c.y + std::sin(ao) * outer);
         const ImVec2 n(c.x + std::cos(ai) * inner, c.y + std::sin(ai) * inner);
         if (k) {
-          list->AddQuadFilled(prev_out, o, n, prev_in, color);
+          QuadShaded(list, c, r, {prev_out, o, n, prev_in}, base, 255);
         }
         prev_out = o;
         prev_in = n;
@@ -380,13 +411,29 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     const auto at = [&](float x, float y) {
       return ImVec2(c.x + x * r * 0.8f, c.y + y * r);
     };
-    // The cup, the stem and the foot, then the handles
-    list->AddQuadFilled(at(-0.52f, -0.8f), at(0.52f, -0.8f), at(0.46f, -0.1f),
-                        at(-0.46f, -0.1f), white);
-    list->AddQuadFilled(at(-0.46f, -0.11f), at(0.46f, -0.11f), at(0.15f, 0.3f),
-                        at(-0.15f, 0.3f), white);
-    list->AddQuadFilled(at(-0.15f, 0.29f), at(0.15f, 0.29f), at(0.4f, 0.85f),
-                        at(-0.4f, 0.85f), white);
+    // One outline from the rim down: a round bowl that narrows into the
+    // stem, which curves out again into the foot
+    const auto half = [](float y) {
+      if (y < -0.05f) {
+        const float t = (y + 0.8f) / 0.75f;
+        return 0.12f + 0.4f * std::sqrt(std::max(0.0f, 1.0f - t * t));
+      }
+      if (y < 0.35f) {
+        return 0.12f - 0.035f * std::sin(3.14159265f * (y + 0.05f) / 0.4f);
+      }
+      if (y < 0.75f) {
+        const float t = (y - 0.35f) / 0.4f;
+        return 0.12f + 0.3f * t * t;
+      }
+      return 0.42f;
+    };
+    constexpr int kSteps = 40;
+    for (int i = 0; i < kSteps; ++i) {
+      const float y0 = -0.8f + 1.65f * i / kSteps,
+                  y1 = -0.8f + 1.65f * (i + 1) / kSteps;
+      list->AddQuadFilled(at(-half(y0), y0), at(half(y0), y0),
+                          at(half(y1), y1), at(-half(y1), y1), white);
+    }
     for (const float side : {-1.0f, 1.0f}) {
       list->AddBezierCubic(at(side * 0.5f, -0.66f), at(side * 1.05f, -0.8f),
                            at(side * 0.95f, 0.0f), at(side * 0.36f, 0.02f),
@@ -396,7 +443,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
 
   static void DrawX(ImDrawList* list, const ImVec2& c, float r,
                     int alpha) {
-    const ImU32 green = IM_COL32(160, 240, 60, alpha);
+    const int green[3] = {140, 212, 50};
     // Two bows that cross above the middle, thick there, pointed at the ends
     for (const float side : {-1.0f, 1.0f}) {
       constexpr int kSteps = 16;
@@ -409,7 +456,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
         const ImVec2 a(c.x + x * r, c.y + (y - half + 0.09f) * r);
         const ImVec2 b(c.x + x * r, c.y + (y + half + 0.09f) * r);
         if (i) {
-          list->AddQuadFilled(above, a, b, below, green);
+          QuadShaded(list, c, r, {above, a, b, below}, green, alpha);
         }
         above = a;
         below = b;
