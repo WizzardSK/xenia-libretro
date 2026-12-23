@@ -14,6 +14,7 @@
 #include <cstring>
 #include <cstdarg>
 #include <filesystem>
+#include <streambuf>
 #include <fstream>
 #include <algorithm>
 #include <atomic>
@@ -29,6 +30,10 @@
 #include "libretro_d3d12.h"
 #endif
 #include "libretro_core_options.h"
+#include "libretro_vfs.h"
+
+// ZArchive's open hook (third_party/CMakeLists.txt), at global scope
+extern std::streambuf* (*zarchive_open_hook)(const std::filesystem::path& path);
 
 // Xenia headers
 #include "xenia/xbox.h"
@@ -1917,9 +1922,107 @@ static bool d3d12_available(void) {
 }
 #endif
 
+#if !defined(_WIN32)
+// A .zar at a frontend path: ZArchive reads its file through a std::ifstream,
+// which takes this buffer over the frontend's FILE in place of its own
+// (zarchive_open_hook, compiled into ZArchive by third_party/CMakeLists.txt).
+// ZArchive seeks to each block and reads it whole, so a read bigger than the
+// buffer goes straight to the FILE.
+
+namespace {
+class FrontendStreamBuf final : public std::streambuf {
+public:
+    explicit FrontendStreamBuf(FILE *file) : file_(file) { setg(buffer_, buffer_, buffer_); }
+    ~FrontendStreamBuf() override { fclose(file_); }
+
+protected:
+    int_type underflow() override {
+        if (gptr() < egptr())
+            return traits_type::to_int_type(*gptr());
+        const int64_t at = Position();
+        if (fseeko(file_, at, SEEK_SET) != 0)
+            return traits_type::eof();
+        const size_t got = fread(buffer_, 1, sizeof(buffer_), file_);
+        base_ = at;
+        setg(buffer_, buffer_, buffer_ + got);
+        return got ? traits_type::to_int_type(*gptr()) : traits_type::eof();
+    }
+
+    std::streamsize xsgetn(char *out, std::streamsize count) override {
+        std::streamsize done = std::min<std::streamsize>(count, egptr() - gptr());
+        std::memcpy(out, gptr(), size_t(done));
+        gbump(int(done));
+        if (done == count)
+            return done;
+        if (count - done < std::streamsize(sizeof(buffer_)))
+            return done + std::streambuf::xsgetn(out + done, count - done);
+        const int64_t at = Position();
+        if (fseeko(file_, at, SEEK_SET) != 0)
+            return done;
+        const size_t got = fread(out + done, 1, size_t(count - done), file_);
+        base_ = at + int64_t(got);
+        setg(buffer_, buffer_, buffer_);
+        return done + std::streamsize(got);
+    }
+
+    pos_type seekoff(off_type offset, std::ios_base::seekdir dir, std::ios_base::openmode) override {
+        int64_t at;
+        if (dir == std::ios_base::beg)
+            at = offset;
+        else if (dir == std::ios_base::cur)
+            at = Position() + offset;
+        else {
+            if (fseeko(file_, 0, SEEK_END) != 0)
+                return pos_type(off_type(-1));
+            at = int64_t(ftello(file_)) + offset;
+        }
+        if (at < 0)
+            return pos_type(off_type(-1));
+        if (at >= base_ && at <= base_ + (egptr() - eback()))
+            setg(eback(), eback() + (at - base_), egptr());
+        else {
+            base_ = at;
+            setg(buffer_, buffer_, buffer_);
+        }
+        return pos_type(off_type(at));
+    }
+
+    pos_type seekpos(pos_type position, std::ios_base::openmode which) override {
+        return seekoff(off_type(position), std::ios_base::beg, which);
+    }
+
+private:
+    int64_t Position() const { return base_ + (gptr() - eback()); }
+
+    FILE *file_;
+    int64_t base_ = 0;  // the file offset of eback()
+    char buffer_[64 * 1024];
+};
+
+std::streambuf *OpenZarchiveFromFrontend(const std::filesystem::path &path) {
+    if (!xe::filesystem::IsFrontendPath(path))
+        return nullptr;
+    FILE *file = xenia_vfs_open(path.string().c_str(), "rb");
+    return file ? new FrontendStreamBuf(file) : nullptr;
+}
+}  // namespace
+#endif
+
 RETRO_API void retro_set_environment(retro_environment_t cb) {
     core_state.environ_cb = cb;
     disc::set_environment(cb);
+    // Content at a path only RetroArch can open (Android's saf://) is read
+    // through its VFS
+#if !defined(_WIN32)
+    static const xe::filesystem::FrontendFileSystem frontend_file_system = {
+        xenia_vfs_open, xenia_vfs_stat, xenia_vfs_list};
+    if (xenia_vfs_init(cb)) {
+        xe::filesystem::frontend_file_system = &frontend_file_system;
+        zarchive_open_hook = OpenZarchiveFromFrontend;
+    }
+#else
+    xenia_vfs_init(cb);
+#endif
 
     struct retro_log_callback log_cb;
     if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_cb)) {

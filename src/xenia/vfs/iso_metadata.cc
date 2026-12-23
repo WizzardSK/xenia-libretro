@@ -10,6 +10,7 @@
 #include "xenia/vfs/iso_metadata.h"
 
 #include "xenia/base/mapped_memory.h"
+#include "xenia/vfs/disc_source.h"
 #include "xenia/vfs/gdfx_util.h"
 
 namespace xe {
@@ -40,13 +41,20 @@ std::optional<XexMetadata> ExtractIsoMetadata(const uint8_t* data,
 
 std::optional<XexMetadata> ExtractIsoMetadata(
     const std::filesystem::path& path) {
-  // Memory-map the ISO for efficient access.
-  auto mmap = xe::MappedMemory::Open(path, xe::MappedMemory::Mode::kRead);
-  if (!mmap) {
+  // Memory-map the ISO for efficient access, or, where it cannot be mapped,
+  // read default.xex from the file.
+  auto source = DiscSource::Open(path);
+  if (!source) {
     return std::nullopt;
   }
-
-  return ExtractIsoMetadata(mmap->data(), mmap->size());
+  if (auto mmap = source->mmap()) {
+    return ExtractIsoMetadata(mmap->data(), mmap->size());
+  }
+  auto xex = GdfxReadRootFile(*source, "default.xex");
+  if (!xex) {
+    return std::nullopt;
+  }
+  return ExtractXexMetadata(xex->data(), xex->size());
 }
 
 }  // namespace vfs

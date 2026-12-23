@@ -27,17 +27,16 @@ DiscImageDevice::DiscImageDevice(const std::string_view mount_path,
 DiscImageDevice::~DiscImageDevice() = default;
 
 bool DiscImageDevice::Initialize() {
-  mmap_ = MappedMemory::Open(host_path_, MappedMemory::Mode::kRead);
-  if (!mmap_) {
-    XELOGE("Disc image could not be mapped");
+  source_ = DiscSource::Open(host_path_);
+  if (!source_) {
+    XELOGE("Disc image could not be opened");
     return false;
   } else {
     XELOGFS("DiscImageDevice::Initialize");
   }
 
   ParseState state = {0};
-  state.ptr = mmap_->data();
-  state.size = mmap_->size();
+  state.size = source_->size();
   auto result = Verify(&state);
   if (result != Error::kSuccess) {
     XELOGE("Failed to verify disc image header: {}",
@@ -45,7 +44,7 @@ bool DiscImageDevice::Initialize() {
     return false;
   }
 
-  result = ReadAllEntries(&state, state.ptr + state.root_offset);
+  result = ReadAllEntries(&state);
   if (result != Error::kSuccess) {
     XELOGE("Failed to read all GDFX entries: {}", static_cast<int32_t>(result));
     return false;
@@ -69,7 +68,7 @@ Entry* DiscImageDevice::ResolvePath(const std::string_view path) {
 
 DiscImageDevice::Error DiscImageDevice::Verify(ParseState* state) {
   // Use shared GDFX utility to find the game partition.
-  auto partition = GdfxFindPartition(state->ptr, state->size);
+  auto partition = GdfxFindPartition(*source_);
   if (!partition) {
     return Error::kErrorFileMismatch;
   }
@@ -84,20 +83,21 @@ DiscImageDevice::Error DiscImageDevice::Verify(ParseState* state) {
   return Error::kSuccess;
 }
 
-bool DiscImageDevice::VerifyMagic(ParseState* state, size_t offset) {
-  return GdfxVerifyMagic(state->ptr, state->size, offset);
-}
-
-DiscImageDevice::Error DiscImageDevice::ReadAllEntries(
-    ParseState* state, const uint8_t* root_buffer) {
-  auto root_entry = new DiscImageEntry(this, nullptr, "", mmap_.get());
+DiscImageDevice::Error DiscImageDevice::ReadAllEntries(ParseState* state) {
+  std::vector<uint8_t> root_buffer(state->root_size);
+  if (!source_->Read(state->root_offset, root_buffer.data(),
+                     root_buffer.size())) {
+    return Error::kErrorReadError;
+  }
+  auto root_entry = new DiscImageEntry(this, nullptr, "", source_.get());
   root_entry->attributes_ = kFileAttributeDirectory;
   root_entry->create_timestamp_ = state->creation_time;
   root_entry->access_timestamp_ = state->creation_time;
   root_entry->write_timestamp_ = state->creation_time;
   root_entry_ = std::unique_ptr<Entry>(root_entry);
 
-  if (!ReadEntry(state, root_buffer, 0, root_entry)) {
+  if (!ReadEntry(state, root_buffer.data(), root_buffer.size(), 0,
+                 root_entry)) {
     return Error::kErrorOutOfMemory;
   }
 
@@ -105,9 +105,16 @@ DiscImageDevice::Error DiscImageDevice::ReadAllEntries(
 }
 
 bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer,
-                                uint32_t entry_ordinal,
+                                size_t buffer_size, uint32_t entry_ordinal,
                                 DiscImageEntry* parent) {
-  const uint8_t* p = buffer + (entry_ordinal * 4);
+  // An entry past the directory's end: none (a mapped image read on into
+  // whatever followed it).
+  const size_t entry_offset = size_t(entry_ordinal) * 4;
+  if (entry_offset + 14 > buffer_size ||
+      entry_offset + 14 + buffer[entry_offset + 13] > buffer_size) {
+    return true;
+  }
+  const uint8_t* p = buffer + entry_offset;
 
   uint16_t node_l = xe::load<uint16_t>(p + 0);
   uint16_t node_r = xe::load<uint16_t>(p + 2);
@@ -119,10 +126,11 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer,
 
   if (node_l == kGdfxPaddingOffset) {
     const uint32_t padded_ordinal = GdfxPaddedEntryOrdinal(entry_ordinal);
-    return !padded_ordinal || ReadEntry(state, buffer, padded_ordinal, parent);
+    return !padded_ordinal ||
+           ReadEntry(state, buffer, buffer_size, padded_ordinal, parent);
   }
 
-  if (node_l && !ReadEntry(state, buffer, node_l, parent)) {
+  if (node_l && !ReadEntry(state, buffer, buffer_size, node_l, parent)) {
     return false;
   }
 
@@ -130,7 +138,7 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer,
   auto ansi_name = std::string(name_buffer, name_length);
   auto name = xe::win1252_to_utf8(ansi_name);
 
-  auto entry = DiscImageEntry::Create(this, parent, name, mmap_.get());
+  auto entry = DiscImageEntry::Create(this, parent, name, source_.get());
   entry->attributes_ = attributes | kFileAttributeReadOnly;
   entry->size_ = length;
   entry->allocation_size_ = xe::round_up(length, bytes_per_sector());
@@ -151,9 +159,12 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer,
         return false;
       }
       // Read child list.
-      uint8_t* folder_ptr =
-          state->ptr + state->game_offset + (sector * kGdfxSectorSize);
-      if (!ReadEntry(state, folder_ptr, 0, entry.get())) {
+      std::vector<uint8_t> folder(length);
+      if (!source_->Read(state->game_offset + (sector * kGdfxSectorSize),
+                         folder.data(), folder.size())) {
+        return false;
+      }
+      if (!ReadEntry(state, folder.data(), folder.size(), 0, entry.get())) {
         return false;
       }
     }
@@ -167,7 +178,7 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer,
   parent->children_.emplace_back(std::move(entry));
 
   // Read next file in the list.
-  if (node_r && !ReadEntry(state, buffer, node_r, parent)) {
+  if (node_r && !ReadEntry(state, buffer, buffer_size, node_r, parent)) {
     return false;
   }
 

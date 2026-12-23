@@ -19,6 +19,7 @@
 #include "xenia/base/memory.h"
 #include "xenia/base/string.h"
 #include "xenia/vfs/devices/xcontent_container_device.h"
+#include "xenia/vfs/disc_source.h"
 #include "xenia/vfs/entry.h"
 #include "xenia/vfs/file.h"
 #include "xenia/vfs/stfs_metadata.h"
@@ -454,15 +455,33 @@ std::optional<XbeMetadata> ExtractXbeMetadata(
   if (auto metadata = ExtractFromPackage(path)) {
     return metadata;
   }
-  auto mmap = xe::MappedMemory::Open(path, xe::MappedMemory::Mode::kRead);
-  if (!mmap) {
+  // A disc image: mapped, or read from its file where it cannot be.
+  auto source = DiscSource::Open(path);
+  if (!source) {
     return std::nullopt;
   }
-  auto location = FindXboxOriginalXbe(mmap->data(), mmap->size());
+  if (auto mmap = source->mmap()) {
+    auto location = FindXboxOriginalXbe(mmap->data(), mmap->size());
+    if (!location) {
+      return std::nullopt;
+    }
+    return ExtractXbeMetadata(mmap->data() + location->offset,
+                              location->length);
+  }
+  auto location = FindXboxOriginalXbe(*source);
   if (!location) {
     return std::nullopt;
   }
-  return ExtractXbeMetadata(mmap->data() + location->offset, location->length);
+  auto* reader = source.get();
+  const size_t base = location->offset;
+  const size_t length = location->length;
+  return ParseXbe([reader, base, length](size_t offset,
+                                         std::span<uint8_t> buffer) {
+    if (offset > length || length - offset < buffer.size()) {
+      return false;
+    }
+    return reader->Read(base + offset, buffer.data(), buffer.size());
+  });
 }
 
 }  // namespace vfs
