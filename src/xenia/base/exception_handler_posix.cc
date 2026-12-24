@@ -57,6 +57,11 @@ XE_NOINLINE void ResumeHostContext(const HostThreadContext* context) {
 }
 #endif  // XE_ARCH_ARM64
 
+extern "C" void xe_libretro_crash_report(int signal_number,
+                                         siginfo_t* signal_info,
+                                         void* signal_context)
+    __attribute__((weak));
+
 static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
                                      void* signal_context) {
   // The faulting thread may hold the guest's FP control. Returning from the
@@ -483,6 +488,12 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
     sigaction(SIGTRAP, &original_sigtrap_handler_, nullptr);
     raise(SIGTRAP);
     return;
+  }
+
+  // Unhandled: the libretro core puts a crash report into the frontend's log
+  // (libretro/libretro.cpp; not linked in the standalone build).
+  if (xe_libretro_crash_report) {
+    xe_libretro_crash_report(signal_number, signal_info, signal_context);
   }
 
   // Unhandled: restore the original disposition so the kernel re-delivers

@@ -375,6 +375,116 @@ static void xenia_log(enum retro_log_level level, const char *fmt, ...) {
     core_state.log_cb(level, "[Xenia] %s", buf);
 }
 
+// The last lines of Xenia's log, every level, for the crash report: on
+// Android the whole log goes to logcat only, which testers cannot read
+// without a PC (SecondarySamuel). Fixed buffers, so the crash handler reads
+// them without allocating.
+static constexpr int kCrashLines = 48;
+static char s_crash_lines[kCrashLines][240];
+static std::atomic<unsigned> s_crash_line_next{0};
+
+static void remember_line(const std::string &line) {
+    const unsigned i = s_crash_line_next.fetch_add(1, std::memory_order_relaxed);
+    char *dst = s_crash_lines[i % kCrashLines];
+    const size_t n = std::min(line.size(), sizeof(s_crash_lines[0]) - 1);
+    memcpy(dst, line.data(), n);
+    dst[n] = 0;
+}
+
+// Called by Xenia's signal handler (src/xenia/base/exception_handler_posix.cc)
+// for a fault it does not handle, and by the core's own SIGABRT handler,
+// before the signal goes on to the frontend's handler or the system: the
+// signal, the faulting address, where the code was (module + offset, symbol
+// when exported), the frame-pointer chain, and Xenia's last log lines, into
+// the frontend's log. Not async-signal-safe, but the process is ending.
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#include <signal.h>
+#include <ucontext.h>
+static void crash_where(const char *what, uintptr_t pc) {
+    Dl_info info{};
+    if (pc && dladdr(reinterpret_cast<void *>(pc), &info) && info.dli_fname) {
+        const char *mod = strrchr(info.dli_fname, '/');
+        mod = mod ? mod + 1 : info.dli_fname;
+        if (info.dli_sname)
+            xenia_log(RETRO_LOG_ERROR, "crash: %s %s+0x%llx (%s+0x%llx)\n", what, mod,
+                      (unsigned long long)(pc - (uintptr_t)info.dli_fbase), info.dli_sname,
+                      (unsigned long long)(pc - (uintptr_t)info.dli_saddr));
+        else
+            xenia_log(RETRO_LOG_ERROR, "crash: %s %s+0x%llx\n", what, mod,
+                      (unsigned long long)(pc - (uintptr_t)info.dli_fbase));
+    } else {
+        xenia_log(RETRO_LOG_ERROR, "crash: %s 0x%llx (no module: generated code?)\n", what,
+                  (unsigned long long)pc);
+    }
+}
+
+extern "C" void xe_libretro_crash_report(int sig, siginfo_t *si, void *uctx) {
+    static std::atomic<bool> once{false};
+    if (once.exchange(true) || !core_state.log_cb)
+        return;
+    xenia_log(RETRO_LOG_ERROR, "crash: signal %d (%s), address %p, core %s\n", sig,
+              strsignal(sig), si ? si->si_addr : nullptr, XENIA_LIBRETRO_COMMIT);
+    uintptr_t pc = 0, lr = 0, fp = 0;
+#if defined(__aarch64__) && !defined(__APPLE__)
+    if (uctx) {
+        const mcontext_t &mc = static_cast<ucontext_t *>(uctx)->uc_mcontext;
+        pc = mc.pc;
+        lr = mc.regs[30];
+        fp = mc.regs[29];
+    }
+#elif defined(__x86_64__) && !defined(__APPLE__)
+    if (uctx) {
+        const mcontext_t &mc = static_cast<ucontext_t *>(uctx)->uc_mcontext;
+        pc = mc.gregs[REG_RIP];
+        fp = mc.gregs[REG_RBP];
+    }
+#endif
+    crash_where("pc", pc);
+    if (lr)
+        crash_where("lr", lr);
+    // frame pointers: {previous fp, return address} pairs up the stack
+    for (int i = 0; i < 24 && fp && !(fp & 7); i++) {
+        const uintptr_t *frame = reinterpret_cast<const uintptr_t *>(fp);
+        const uintptr_t next = frame[0], ret = frame[1];
+        if (!ret)
+            break;
+        char what[16];
+        snprintf(what, sizeof(what), "#%d", i);
+        crash_where(what, ret);
+        if (next <= fp || next - fp > (1u << 20))
+            break;
+        fp = next;
+    }
+    const unsigned end = s_crash_line_next.load(std::memory_order_relaxed);
+    const unsigned n = std::min<unsigned>(end, kCrashLines);
+    xenia_log(RETRO_LOG_ERROR, "crash: Xenia's last %u log lines:\n", n);
+    for (unsigned i = end - n; i != end; i++)
+        xenia_log(RETRO_LOG_ERROR, "crash: | %s\n", s_crash_lines[i % kCrashLines]);
+}
+
+static struct sigaction s_prev_abrt;
+static void abort_handler(int sig, siginfo_t *si, void *uctx) {
+    xe_libretro_crash_report(sig, si, uctx);
+    sigaction(SIGABRT, &s_prev_abrt, nullptr);
+    raise(SIGABRT);
+}
+
+static void install_abort_report() {
+    static bool installed = false;
+    if (installed)
+        return;
+    installed = true;
+    struct sigaction sa {};
+    sa.sa_sigaction = abort_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGABRT, &sa, &s_prev_abrt);
+}
+#else
+static void install_abort_report() {}
+#endif
+
 // Xenia's errors and warnings into the frontend's log, so that the one log a
 // tester sends has them; the whole log goes to xenia.log in the save
 // directory. The logger writes a line in pieces - its "!> f:... " prefix, the
@@ -387,6 +497,7 @@ public:
         while ((end = line_.find('\n')) != std::string::npos) {
             const std::string line = line_.substr(0, end);
             line_.erase(0, end + 1);
+            remember_line(line);
             if (line.size() > 1 && line[1] == '>' && (line[0] == '!' || line[0] == 'w'))
                 xenia_log(line[0] == '!' ? RETRO_LOG_ERROR : RETRO_LOG_WARN, "%s\n", line.c_str() + 3);
         }
@@ -1628,6 +1739,7 @@ static bool xenia_setup_and_launch(const char *path) {
         static bool s_logging_initialized = false;
         if (!s_logging_initialized)
             xe::SetExtraLogSink(std::make_unique<RetroLogSink>());
+        install_abort_report();
 #ifdef _WIN32
         // Direct3D 12's shader validator, dxil.dll, from the core's folder in
         // the system directory rather than beside the frontend's executable
