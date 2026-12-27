@@ -340,7 +340,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
   static void QuadShaded(ImDrawList* list, const ImVec2& c, float r,
                          std::initializer_list<ImVec2> q, const int base[3],
                          int alpha) {
-    const ImVec2 uv = list->_Data->TexUvWhitePixel;
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     const ImDrawIdx i0 = ImDrawIdx(list->_VtxCurrentIdx);
     list->PrimReserve(6, 4);
     for (const ImVec2& p : q) {
