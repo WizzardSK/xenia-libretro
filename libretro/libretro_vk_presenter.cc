@@ -331,9 +331,17 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
                      const int base[3], int alpha) {
     const float k = std::clamp(
         0.5f - 0.5f * ((p.x - c.x) + (p.y - c.y)) / (r * 1.414f), 0.0f, 1.0f);
-    const float f = 0.68f + 0.5f * k;
+    const float f = 0.5f + 0.8f * k;
     const auto v = [&](int x) { return std::min(255, int(x * f)); };
     return IM_COL32(v(base[0]), v(base[1]), v(base[2]), alpha);
+  }
+
+  // The X's green: brightest at its middle, darker toward its ends
+  static ImU32 ShadeX(const ImVec2& mid, float r, const ImVec2& p, int alpha) {
+    const float dx = p.x - mid.x, dy = p.y - mid.y;
+    const float k = std::clamp(1.0f - std::sqrt(dx * dx + dy * dy) / (r * 0.95f), 0.0f, 1.0f);
+    const auto mix = [&](int dark, int light) { return int(dark + (light - dark) * k); };
+    return IM_COL32(mix(40, 200), mix(105, 250), mix(10, 110), alpha);
   }
 
   // A quad with each corner shaded on its own, so the colour runs across it
@@ -364,7 +372,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     // edge as at the inner one: each quarter ends a fixed distance from the
     // line through the middle, not at a fixed angle
     const float outer = r, inner = r * 0.8f;
-    const float half_gap = r * 0.09f;
+    const float half_gap = r * 0.12f;
     constexpr int kSteps = 24;
     for (int i = 0; i < 4; ++i) {
       const float from = kPi + i * kPi * 0.5f, to = from + kPi * 0.5f;
@@ -394,69 +402,91 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
   // The disc behind the X: brushed silver, lighter toward the top left
   static void DrawSilver(ImDrawList* list, const ImVec2& c, float r,
                          int alpha) {
-    constexpr int kRings = 12;
-    for (int i = 0; i < kRings; ++i) {
-      const float t = float(i) / kRings;  // 0 at the edge, toward the light
-      const float radius = r * (1.0f - t * 0.85f);
-      const ImVec2 at(c.x - r * 0.25f * t, c.y - r * 0.3f * t);
-      const int v = int(150.0f + 90.0f * t);
-      list->AddCircleFilled(at, radius, IM_COL32(v, v, v + 4, alpha), 48);
+    // A fan whose every point is shaded on its own: bright silver at the top
+    // left, running down to dark grey at the bottom right
+    const auto silver = [&](const ImVec2& p) {
+      const float k = std::clamp(
+          0.5f - 0.5f * ((p.x - c.x) + (p.y - c.y)) / (r * 1.414f), 0.0f, 1.0f);
+      const int v = int(85.0f + 165.0f * k);
+      return IM_COL32(v, v, std::min(255, v + 6), alpha);
+    };
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    constexpr int kSteps = 48;
+    const ImDrawIdx i0 = ImDrawIdx(list->_VtxCurrentIdx);
+    list->PrimReserve(kSteps * 3, kSteps + 1);
+    list->PrimWriteVtx(c, uv, silver(c));
+    for (int i = 0; i < kSteps; ++i) {
+      const float a = 6.2831853f * i / kSteps;
+      const ImVec2 p(c.x + std::cos(a) * r, c.y + std::sin(a) * r);
+      list->PrimWriteVtx(p, uv, silver(p));
+    }
+    for (int i = 0; i < kSteps; ++i) {
+      list->PrimWriteIdx(i0);
+      list->PrimWriteIdx(ImDrawIdx(i0 + 1 + i));
+      list->PrimWriteIdx(ImDrawIdx(i0 + 1 + (i + 1) % kSteps));
     }
   }
 
   static void DrawTrophy(ImDrawList* list, const ImVec2& c, float r,
                          int alpha) {
-    const ImU32 white = IM_COL32(240, 240, 240, alpha);
-    // As narrow as the console's: 0.8 of its height across
-    const auto at = [&](float x, float y) {
-      return ImVec2(c.x + x * r * 0.8f, c.y + y * r);
-    };
-    // One outline from the rim down: a round bowl that narrows into the
-    // stem, which curves out again into the foot
+    const ImU32 white = IM_COL32(255, 255, 255, alpha);
+    const auto at = [&](float x, float y) { return ImVec2(c.x + x * r, c.y + y * r); };
+    // A wide cup, full width from its rim to its middle and rounded below,
+    // a short stem and a wide foot
     const auto half = [](float y) {
-      if (y < -0.05f) {
-        const float t = (y + 0.8f) / 0.75f;
-        return 0.12f + 0.4f * std::sqrt(std::max(0.0f, 1.0f - t * t));
+      if (y < -0.25f) return 0.5f;
+      if (y < 0.1f) {
+        const float t = (y + 0.25f) / 0.35f;
+        return 0.1f + 0.4f * std::sqrt(std::max(0.0f, 1.0f - t * t));
       }
-      if (y < 0.35f) {
-        return 0.12f - 0.035f * std::sin(3.14159265f * (y + 0.05f) / 0.4f);
-      }
-      if (y < 0.75f) {
-        const float t = (y - 0.35f) / 0.4f;
-        return 0.12f + 0.3f * t * t;
-      }
+      if (y < 0.42f) return 0.1f;
+      if (y < 0.55f) return 0.1f + 0.28f * (y - 0.42f) / 0.13f;
       return 0.42f;
     };
-    constexpr int kSteps = 40;
+    constexpr int kSteps = 48;
     for (int i = 0; i < kSteps; ++i) {
-      const float y0 = -0.8f + 1.65f * i / kSteps,
-                  y1 = -0.8f + 1.65f * (i + 1) / kSteps;
+      const float y0 = -0.75f + 1.45f * i / kSteps,
+                  y1 = -0.75f + 1.45f * (i + 1) / kSteps;
       list->AddQuadFilled(at(-half(y0), y0), at(half(y0), y0),
                           at(half(y1), y1), at(-half(y1), y1), white);
     }
+    // The handles: out from the rim, round, and down into the foot
     for (const float side : {-1.0f, 1.0f}) {
-      list->AddBezierCubic(at(side * 0.5f, -0.66f), at(side * 1.05f, -0.8f),
-                           at(side * 0.95f, 0.0f), at(side * 0.36f, 0.02f),
-                           white, r * 0.14f);
+      list->AddBezierCubic(at(side * 0.46f, -0.62f), at(side * 1.02f, -0.66f),
+                           at(side * 0.98f, 0.3f), at(side * 0.4f, 0.58f),
+                           white, r * 0.13f);
     }
   }
 
   static void DrawX(ImDrawList* list, const ImVec2& c, float r,
                     int alpha) {
-    const int green[3] = {140, 212, 50};
-    // Two bows that cross above the middle, thick there, pointed at the ends
+    // Two bows that cross high on the disc, much thicker there than at their
+    // pointed ends, lit green at the crossing and darker toward the ends
+    const ImVec2 mid(c.x, c.y - 0.3f * r);
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     for (const float side : {-1.0f, 1.0f}) {
-      constexpr int kSteps = 16;
+      constexpr int kSteps = 20;
       ImVec2 above, below;
       for (int i = 0; i <= kSteps; ++i) {
         const float t = float(i) / kSteps * 2.0f - 1.0f;
         const float x = side * t * 0.9f;
-        const float y = t * 0.75f - 0.18f * (1.0f - t * t);
-        const float half = 0.17f * (1.0f - t * t);
-        const ImVec2 a(c.x + x * r, c.y + (y - half + 0.09f) * r);
-        const ImVec2 b(c.x + x * r, c.y + (y + half + 0.09f) * r);
+        const float y = t * 0.78f - 0.3f * (1.0f - t * t) + 0.12f * t * t;
+        const float w = 1.0f - t * t;
+        const float half = 0.02f + 0.27f * w * std::sqrt(w);
+        const ImVec2 a(c.x + x * r, c.y + (y - half) * r);
+        const ImVec2 b(c.x + x * r, c.y + (y + half) * r);
         if (i) {
-          QuadShaded(list, c, r, {above, a, b, below}, green, alpha);
+          const ImDrawIdx i0 = ImDrawIdx(list->_VtxCurrentIdx);
+          list->PrimReserve(6, 4);
+          for (const ImVec2& p : {above, a, b, below}) {
+            list->PrimWriteVtx(p, uv, ShadeX(mid, r, p, alpha));
+          }
+          list->PrimWriteIdx(i0);
+          list->PrimWriteIdx(ImDrawIdx(i0 + 1));
+          list->PrimWriteIdx(ImDrawIdx(i0 + 2));
+          list->PrimWriteIdx(i0);
+          list->PrimWriteIdx(ImDrawIdx(i0 + 2));
+          list->PrimWriteIdx(ImDrawIdx(i0 + 3));
         }
         above = a;
         below = b;
