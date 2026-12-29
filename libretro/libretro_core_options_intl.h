@@ -4688,7 +4688,7 @@ struct retro_core_options_v2 options_ca = {
 #define XENIA_UNLOCK_FRAMERATE_INFO_0_CHS NULL
 #define OPTION_VAL_ENABLED_CHS "列表中列出的游戏"
 #define OPTION_VAL_30TO60_CHS "30 帧游戏提升至 60 帧"
-#define OPTION_VAL_30_CHS NULL
+#define OPTION_VAL_30_CHS "30帧"
 #define OPTION_VAL_120_CHS "60 帧游戏提升至 120 帧"
 #define OPTION_VAL_UNCAPPED_CHS "不设上限"
 #define XENIA_INTERNAL_DISPLAY_RESOLUTION_LABEL_CHS "内部显示分辨率 (需重启)"
