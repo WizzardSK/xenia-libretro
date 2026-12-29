@@ -341,7 +341,8 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
 
   // The X's green: yellow-green at the crossing, bright green near it and
   // dark green at the ends
-  static ImU32 ShadeX(const ImVec2& mid, float r, const ImVec2& p, int alpha) {
+  static ImU32 ShadeX(const ImVec2& mid, float r, const ImVec2& p, int alpha,
+                      float dim = 1.0f) {
     const float dx = p.x - mid.x, dy = p.y - mid.y;
     const float d = std::sqrt(dx * dx + dy * dy) / r;
     static constexpr float kAt[3] = {0.0f, 0.22f, 1.05f};
@@ -349,7 +350,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     const int i = d < kAt[1] ? 0 : 1;
     const float t = std::clamp((d - kAt[i]) / (kAt[i + 1] - kAt[i]), 0.0f, 1.0f);
     const auto mix = [&](int c) {
-      return int(kColour[i][c] + (kColour[i + 1][c] - kColour[i][c]) * t);
+      return int((kColour[i][c] + (kColour[i + 1][c] - kColour[i][c]) * t) * dim);
     };
     return IM_COL32(mix(0), mix(1), mix(2), alpha);
   }
@@ -418,8 +419,15 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
       const float dx = p.x - light.x, dy = p.y - light.y;
       const float k = std::clamp(1.0f - std::sqrt(dx * dx + dy * dy) / (1.6f * r), 0.0f, 1.0f);
       // A shine near the light on top of the gradual darkening
-      const int v = std::min(255, int(80.0f + 175.0f * std::pow(k, 1.4f) +
-                                      70.0f * std::pow(k, 6.0f)));
+      int v = std::min(255, int(80.0f + 175.0f * std::pow(k, 1.4f) +
+                                70.0f * std::pow(k, 6.0f)));
+      // and bright again along the rim from the right side down to the
+      // bottom right, where a polished ball catches light from behind
+      const float x = (p.x - c.x) / r, y = (p.y - c.y) / r;
+      const float rim = std::clamp(x * x + y * y, 0.0f, 1.0f);
+      const float side = std::clamp((x + 0.1f) * 1.5f, 0.0f, 1.0f) *
+                         std::clamp(y * 1.2f + 0.6f, 0.0f, 1.0f);
+      v = std::max(v, int(80.0f + 165.0f * side * rim * std::sqrt(rim)));
       return IM_COL32(v, v, std::min(255, v + 5), alpha);
     };
     // Rings of quads, each corner shaded on its own, so the light is round
@@ -471,17 +479,50 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     };
     const ImU32 white = IM_COL32(255, 255, 255, alpha);
     const ImU32 black = IM_COL32(16, 16, 16, alpha);
-    for (size_t i = 0; i + 1 < std::size(kOutline); ++i) {
-      const float y0 = kOutline[i][0], w0 = kOutline[i][1];
-      const float y1 = kOutline[i + 1][0], w1 = kOutline[i + 1][1];
-      list->AddQuadFilled(at(-w0, y0), at(w0, y0), at(w1, y1), at(-w1, y1), white);
+    // The traced rows joined by a Catmull-Rom curve, so the bowl, the stem and
+    // the handles are round rather than cornered
+    const auto smooth = [](const auto& table, size_t n, size_t col, float y) {
+      size_t i = 0;
+      while (i + 2 < n && table[i + 1][0] < y) ++i;
+      const float y0 = table[i][0], y1 = table[i + 1][0];
+      const float t = std::clamp((y - y0) / (y1 - y0), 0.0f, 1.0f);
+      const float p0 = table[i ? i - 1 : 0][col], p1 = table[i][col],
+                  p2 = table[i + 1][col], p3 = table[i + 2 < n ? i + 2 : n - 1][col];
+      return 0.5f * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t +
+                     (3 * p1 - p0 - 3 * p2 + p3) * t * t * t);
+    };
+    // Plain quads, not AddQuadFilled: its anti-aliased fringe on every quad
+    // showed as thin grey lines across the trophy
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    const auto quad = [&](const ImVec2& a, const ImVec2& b, const ImVec2& e,
+                          const ImVec2& d, ImU32 col) {
+      const ImDrawIdx i0 = ImDrawIdx(list->_VtxCurrentIdx);
+      list->PrimReserve(6, 4);
+      list->PrimWriteVtx(a, uv, col);
+      list->PrimWriteVtx(b, uv, col);
+      list->PrimWriteVtx(e, uv, col);
+      list->PrimWriteVtx(d, uv, col);
+      list->PrimWriteIdx(i0);
+      list->PrimWriteIdx(ImDrawIdx(i0 + 1));
+      list->PrimWriteIdx(ImDrawIdx(i0 + 2));
+      list->PrimWriteIdx(i0);
+      list->PrimWriteIdx(ImDrawIdx(i0 + 2));
+      list->PrimWriteIdx(ImDrawIdx(i0 + 3));
+    };
+    const size_t no = std::size(kOutline), nh = std::size(kHole);
+    constexpr float kStep = 0.5f;
+    for (float y = kOutline[0][0]; y < kOutline[no - 1][0]; y += kStep) {
+      const float y1 = std::min(y + kStep, kOutline[no - 1][0]);
+      const float w0 = smooth(kOutline, no, 1, y), w1 = smooth(kOutline, no, 1, y1);
+      quad(at(-w0, y), at(w0, y), at(w1, y1), at(-w1, y1), white);
     }
     for (const float side : {-1.0f, 1.0f}) {
-      for (size_t i = 0; i + 1 < std::size(kHole); ++i) {
-        const float y0 = kHole[i][0], m0 = side * kHole[i][1], w0 = kHole[i][2];
-        const float y1 = kHole[i + 1][0], m1 = side * kHole[i + 1][1], w1 = kHole[i + 1][2];
-        list->AddQuadFilled(at(m0 - w0, y0), at(m0 + w0, y0), at(m1 + w1, y1),
-                            at(m1 - w1, y1), black);
+      for (float y = kHole[0][0]; y < kHole[nh - 1][0]; y += kStep) {
+        const float y1 = std::min(y + kStep, kHole[nh - 1][0]);
+        const float m0 = side * smooth(kHole, nh, 1, y), m1 = side * smooth(kHole, nh, 1, y1);
+        const float w0 = std::max(0.0f, smooth(kHole, nh, 2, y)),
+                    w1 = std::max(0.0f, smooth(kHole, nh, 2, y1));
+        quad(at(m0 - w0, y), at(m0 + w0, y), at(m1 + w1, y1), at(m1 - w1, y1), black);
       }
     }
   }
@@ -523,13 +564,22 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
                                ImVec2(c.x + (p.x - nx) * r, c.y + (p.y - ny) * r),
                                ImVec2(c.x + p.x * r, c.y + p.y * r)};
         if (i) {
+          // The arm's upper edge a darker green than its middle and lower
+          // edge, so the arms look rounded: cur[1] is the upper one of the bow
+          // from the top left, cur[0] of the one from the top right
+          const int upper = side > 0.0f ? 1 : 0;
+          const float dim[3] = {upper == 0 ? 0.68f : 1.0f, upper == 1 ? 0.68f : 1.0f, 1.0f};
+          const int sides[2][4] = {{0, 0, 2, 2}, {2, 2, 1, 1}};
+          int qn = 0;
           for (const auto& quad : {std::array<ImVec2, 4>{prev[0], cur[0], cur[2], prev[2]},
                                    std::array<ImVec2, 4>{prev[2], cur[2], cur[1], prev[1]}}) {
             const ImDrawIdx i0 = ImDrawIdx(list->_VtxCurrentIdx);
             list->PrimReserve(6, 4);
-            for (const ImVec2& v : quad) {
-              list->PrimWriteVtx(v, uv, ShadeX(mid, r, v, alpha));
+            for (int v = 0; v < 4; ++v) {
+              list->PrimWriteVtx(quad[v], uv,
+                                 ShadeX(mid, r, quad[v], alpha, dim[sides[qn][v]]));
             }
+            ++qn;
             list->PrimWriteIdx(i0);
             list->PrimWriteIdx(ImDrawIdx(i0 + 1));
             list->PrimWriteIdx(ImDrawIdx(i0 + 2));
