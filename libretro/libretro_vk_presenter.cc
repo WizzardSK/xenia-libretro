@@ -382,12 +382,12 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     // edge as at the inner one: each quarter ends a fixed distance from the
     // line through the middle, not at a fixed angle
     const float outer = r, inner = r * 0.8f;
-    const float half_gap = r * 0.18f;
+    const float half_gap = r * 0.16f;
     constexpr int kSteps = 24;
     for (int i = 0; i < 4; ++i) {
       const float from = kPi + i * kPi * 0.5f, to = from + kPi * 0.5f;
-      // The earning player's quarter green, the others silver with a green tint
-      static constexpr int kGreen[3] = {140, 212, 50}, kGrey[3] = {128, 152, 118};
+      // The earning player's quarter green, the others grey with a hint of green
+      static constexpr int kGreen[3] = {140, 212, 50}, kGrey[3] = {136, 146, 130};
       const int* base = kPlayers[i] == player ? kGreen : kGrey;
       const float out_from = from + std::asin(half_gap / outer),
                   out_to = to - std::asin(half_gap / outer);
@@ -417,7 +417,9 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     const auto silver = [&](const ImVec2& p) {
       const float dx = p.x - light.x, dy = p.y - light.y;
       const float k = std::clamp(1.0f - std::sqrt(dx * dx + dy * dy) / (1.6f * r), 0.0f, 1.0f);
-      const int v = int(80.0f + 175.0f * std::pow(k, 1.4f));
+      // A shine near the light on top of the gradual darkening
+      const int v = std::min(255, int(80.0f + 175.0f * std::pow(k, 1.4f) +
+                                      70.0f * std::pow(k, 6.0f)));
       return IM_COL32(v, v, std::min(255, v + 5), alpha);
     };
     // Rings of quads, each corner shaded on its own, so the light is round
@@ -447,7 +449,8 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
 
   // The trophy of the reference picture in issue #5, traced row by row: half
   // widths of the outline and of the two handle holes, in 48ths of its half
-  // height. The holes are painted in the ring's black.
+  // height, drawn at 0.88 of that across. The holes are painted in the ring's
+  // black.
   static void DrawTrophy(ImDrawList* list, const ImVec2& c, float r,
                          int alpha) {
     static constexpr float kOutline[][2] = {
@@ -463,7 +466,9 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
         {-22, 31.5f, 5.5f}, {-18, 32, 5}, {-16, 32, 4},      {-14, 32, 3},
         {-12, 31.5f, 2.5f}, {-10, 31, 1}};
     const float u = r / 48.0f;
-    const auto at = [&](float x, float y) { return ImVec2(c.x + x * u, c.y + y * u); };
+    const auto at = [&](float x, float y) {
+      return ImVec2(c.x + x * u * 0.88f, c.y + y * u);
+    };
     const ImU32 white = IM_COL32(255, 255, 255, alpha);
     const ImU32 black = IM_COL32(16, 16, 16, alpha);
     for (size_t i = 0; i + 1 < std::size(kOutline); ++i) {
@@ -482,16 +487,17 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
   }
 
   static void DrawX(ImDrawList* list, const ImVec2& c, float r, int alpha) {
-    // Two bows that cross a third of the way up the sphere. Each runs straight
-    // from the sphere's edge at the top to the crossing and curves on to the
-    // edge at the bottom; wide at the crossing, narrow at the ends. Each step
+    // Two bows that cross a third of the way up the sphere, spread wide. Each
+    // runs straight from the sphere's edge at the top to the crossing and
+    // curves on to the edge at the bottom; wide at the crossing, narrow at the
+    // ends. Each step
     // has a point on the bow's middle line too, so the crossing's light stays
     // in the X.
     const ImVec2 m(0.0f, -0.28f);
     const ImVec2 mid(c.x, c.y + m.y * r);
     const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     for (const float side : {-1.0f, 1.0f}) {
-      const ImVec2 a(-0.55f * side, -0.83f), b(0.6f * side, 0.78f);
+      const ImVec2 a(-0.62f * side, -0.76f), b(0.72f * side, 0.66f);
       const ImVec2 q(m.x + (m.x - a.x) * 0.5f, m.y + (m.y - a.y) * 0.5f);
       constexpr int kSteps = 24;
       ImVec2 prev[3];
@@ -511,7 +517,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
         }
         const float len = std::sqrt(d.x * d.x + d.y * d.y);
         const float w = 1.0f - std::abs(s);
-        const float half = 0.03f + 0.21f * w * w;
+        const float half = 0.055f + 0.185f * w * w;
         const float nx = -d.y / len * half, ny = d.x / len * half;
         const ImVec2 cur[3] = {ImVec2(c.x + (p.x + nx) * r, c.y + (p.y + ny) * r),
                                ImVec2(c.x + (p.x - nx) * r, c.y + (p.y - ny) * r),
