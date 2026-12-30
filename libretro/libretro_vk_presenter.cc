@@ -570,12 +570,10 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
         }
       }
       pts[n++] = at(side * kArm[na - 1][0], kArm[na - 1][1]);
-      const ImDrawListFlags flags = list->Flags;
       const float fringe_scale = list->_FringeScale;
-      list->Flags = (flags | ImDrawListFlags_AntiAliasedLines) & ~ImDrawListFlags_AntiAliasedLinesUseTex;
       list->_FringeScale = fringe_scale * kFringe;
-      list->AddPolyline(pts, n, white, ImDrawFlags_None, kArmWidth * u);
-      list->Flags = flags;
+      list->AddPolyline(pts, n, white, kArmWidth * u,
+                        ImDrawFlags_AALines | ImDrawFlags_AALineEnds | ImDrawFlags_StrokeCenter);
       list->_FringeScale = fringe_scale;
     }
   }
