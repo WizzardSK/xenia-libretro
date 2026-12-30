@@ -475,9 +475,9 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
         {42.5f, 21.14f}, {44.5f, 21.81f}, {46.5f, 22.2f}};
     // The right handle's middle (x, y); the left one is its mirror image
     static constexpr float kArm[][2] = {
-        {24, -35.4f}, {29, -37.2f}, {34, -37.8f}, {38.2f, -36.6f}, {41, -33.6f}, {42.5f, -29.6f},
-        {43.1f, -25}, {43.1f, -20.5f}, {42.2f, -15.8f}, {40.9f, -12.8f}, {38.7f, -9.4f},
-        {35.6f, -6}, {32, -3}};
+        {24, -35.4f}, {30.5f, -38}, {37, -38.6f}, {42, -37.2f}, {45.6f, -34}, {47.5f, -29.6f},
+        {48.2f, -25}, {48.1f, -20.5f}, {47, -15.8f}, {45.4f, -12.4f}, {42.6f, -8.6f},
+        {38.2f, -5}, {32, -3}};
     constexpr float kArmWidth = 5.5f;  // in 48ths, as the handle's sides were
     const float u = r / 48.0f;
     const auto at = [&](float x, float y) {
