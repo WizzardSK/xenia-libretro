@@ -455,24 +455,29 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     }
   }
 
-  // The trophy of the reference picture in issue #5, traced row by row: half
-  // widths of the outline and of the two handle holes, in 48ths of its half
-  // height, drawn at 0.88 of that across. The holes are painted in the ring's
-  // black.
+  // The trophy of the second reference picture in issue #5, traced every two
+  // rows: half widths of the outline and of the two handle holes, in 48ths of
+  // its half height, drawn at 0.88 of that across. The holes are painted in
+  // the ring's black.
   static void DrawTrophy(ImDrawList* list, const ImVec2& c, float r,
                          int alpha) {
     static constexpr float kOutline[][2] = {
-        {-48, 24}, {-46, 25}, {-41, 25}, {-40, 32},   {-38, 36}, {-36, 38},
-        {-34, 40}, {-32, 41}, {-16, 41}, {-14, 40},   {-12, 39}, {-8, 38},
-        {-6, 36.5f}, {-4, 35}, {-2, 33}, {0, 31},     {2, 29},   {4, 28},
-        {6, 27},   {10, 25.5f}, {12, 24}, {14, 23},   {16, 21.5f}, {18, 18.5f},
-        {20, 15},  {22, 13},  {24, 13},  {26, 14},    {30, 15},  {34, 16},
-        {38, 17.5f}, {40, 18.5f}, {42, 19.5f}, {44, 20.5f}, {47, 21}};
+        {-47.5f, 26.1f}, {-45.5f, 27.3f}, {-43.5f, 27.8f}, {-41.5f, 27.8f}, {-39.5f, 34.1f},
+        {-37.5f, 40.3f}, {-35.5f, 42.6f}, {-33.5f, 44.3f}, {-31.5f, 45.5f}, {-29.5f, 46},
+        {-27.5f, 46.6f}, {-25.5f, 46.6f}, {-23.5f, 46}, {-21.5f, 46}, {-19.5f, 46},
+        {-17.5f, 46}, {-15.5f, 46}, {-13.5f, 44.9f}, {-11.5f, 44.3f}, {-9.5f, 43.2f},
+        {-7.5f, 41.5f}, {-5.5f, 40.3f}, {-3.5f, 37.5f}, {-1.5f, 35.2f}, {0.5f, 33},
+        {2.5f, 31.8f}, {4.5f, 30.7f}, {6.5f, 30.1f}, {8.5f, 29}, {10.5f, 27.8f},
+        {12.5f, 26.1f}, {14.5f, 23.9f}, {16.5f, 21}, {18.5f, 17}, {20.5f, 14.2f},
+        {22.5f, 13.6f}, {24.5f, 14.2f}, {26.5f, 15.9f}, {28.5f, 15.9f}, {30.5f, 16.5f},
+        {32.5f, 17}, {34.5f, 17}, {36.5f, 18.2f}, {38.5f, 19.3f}, {40.5f, 19.9f},
+        {42.5f, 21.6f}, {44.5f, 22.2f}, {46.5f, 22.2f}};
     // Row, the hole's middle from the trophy's middle, its half width
     static constexpr float kHole[][3] = {
-        {-33, 31, 1},    {-32, 31, 4},    {-30, 30.5f, 5.5f}, {-24, 30.5f, 6.5f},
-        {-22, 31.5f, 5.5f}, {-18, 32, 5}, {-16, 32, 4},      {-14, 32, 3},
-        {-12, 31.5f, 2.5f}, {-10, 31, 1}};
+        {-33.5f, 32.1f, 3.1f}, {-31.5f, 32.1f, 6}, {-29.5f, 32.4f, 7.4f}, {-27.5f, 32.7f, 8.2f},
+        {-25.5f, 33, 8}, {-23.5f, 33.2f, 7.7f}, {-21.5f, 33.8f, 7.1f}, {-19.5f, 34.1f, 6.8f},
+        {-17.5f, 34.4f, 6}, {-15.5f, 34.4f, 5.4f}, {-13.5f, 34.1f, 4}, {-11.5f, 34.1f, 2.8f},
+        {-9.5f, 34.1f, 1.7f}};
     const float u = r / 48.0f;
     const auto at = [&](float x, float y) {
       return ImVec2(c.x + x * u * 0.88f, c.y + y * u);
