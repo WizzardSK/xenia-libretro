@@ -455,35 +455,42 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     }
   }
 
-  // The trophy of the second reference picture in issue #5, traced every two
-  // rows: half widths of the outline and of the two handle holes, in 48ths of
-  // its half height, drawn at 0.88 of that across. The holes are painted in
+  // The trophy of the second reference picture in issue #5, traced: half
+  // widths of the outline and of the two handle holes, in 48ths of its half
+  // height, drawn at 0.88 of that across. The arms leave the cup gently
+  // downward and keep one thickness all round the holes (the holes follow the
+  // outline 5.6 units in); the sides are smoothed. The holes are painted in
   // the ring's black.
   static void DrawTrophy(ImDrawList* list, const ImVec2& c, float r,
                          int alpha) {
     static constexpr float kOutline[][2] = {
-        {-47.5f, 26.1f}, {-45.5f, 27.3f}, {-43.5f, 27.8f}, {-41.5f, 27.8f}, {-39.5f, 34.1f},
-        {-37.5f, 40.3f}, {-35.5f, 42.6f}, {-33.5f, 44.3f}, {-31.5f, 45.5f}, {-29.5f, 46},
-        {-27.5f, 46.6f}, {-25.5f, 46.6f}, {-23.5f, 46}, {-21.5f, 46}, {-19.5f, 46},
-        {-17.5f, 46}, {-15.5f, 46}, {-13.5f, 44.9f}, {-11.5f, 44.3f}, {-9.5f, 43.2f},
-        {-7.5f, 41.5f}, {-5.5f, 40.3f}, {-3.5f, 37.5f}, {-1.5f, 35.2f}, {0.5f, 33},
-        {2.5f, 31.8f}, {4.5f, 30.7f}, {6.5f, 30.1f}, {8.5f, 29}, {10.5f, 27.8f},
-        {12.5f, 26.1f}, {14.5f, 23.9f}, {16.5f, 21}, {18.5f, 17}, {20.5f, 14.2f},
-        {22.5f, 13.6f}, {24.5f, 14.2f}, {26.5f, 15.9f}, {28.5f, 15.9f}, {30.5f, 16.5f},
-        {32.5f, 17}, {34.5f, 17}, {36.5f, 18.2f}, {38.5f, 19.3f}, {40.5f, 19.9f},
-        {42.5f, 21.6f}, {44.5f, 22.2f}, {46.5f, 22.2f}};
+        {-47.5f, 26.1f}, {-45.5f, 27.3f}, {-43.5f, 27.8f}, {-41.5f, 27.8f}, {-40.5f, 30.6f},
+        {-39.5f, 33.4f}, {-38.5f, 36}, {-37.5f, 38.3f}, {-36.5f, 40.2f}, {-35.5f, 41.8f},
+        {-34.5f, 43}, {-33.5f, 44}, {-31.5f, 45.3f}, {-29.5f, 46}, {-27.5f, 46.27f},
+        {-25.5f, 46.32f}, {-23.5f, 46.2f}, {-21.5f, 46.07f}, {-19.5f, 45.99f}, {-17.5f, 45.87f},
+        {-15.5f, 45.54f}, {-13.5f, 44.93f}, {-11.5f, 44.05f}, {-9.5f, 42.9f}, {-7.5f, 41.46f},
+        {-5.5f, 39.66f}, {-3.5f, 37.57f}, {-1.5f, 35.41f}, {0.5f, 33.51f}, {2.5f, 32.03f},
+        {4.5f, 30.9f}, {6.5f, 29.91f}, {8.5f, 28.83f}, {10.5f, 27.47f}, {12.5f, 25.7f},
+        {14.5f, 23.39f}, {16.5f, 20.57f}, {18.5f, 17.71f}, {20.5f, 15.53f}, {22.5f, 14.56f},
+        {24.5f, 14.69f}, {26.5f, 15.33f}, {28.5f, 15.96f}, {30.5f, 16.46f}, {32.5f, 16.91f},
+        {34.5f, 17.48f}, {36.5f, 18.25f}, {38.5f, 19.19f}, {40.5f, 20.2f}, {42.5f, 21.14f},
+        {44.5f, 21.81f}, {46.5f, 22.2f}};
     // Row, the hole's middle from the trophy's middle, its half width
     static constexpr float kHole[][3] = {
-        {-33.5f, 32.1f, 3.1f}, {-31.5f, 32.1f, 6}, {-29.5f, 32.4f, 7.4f}, {-27.5f, 32.7f, 8.2f},
-        {-25.5f, 33, 8}, {-23.5f, 33.2f, 7.7f}, {-21.5f, 33.8f, 7.1f}, {-19.5f, 34.1f, 6.8f},
-        {-17.5f, 34.4f, 6}, {-15.5f, 34.4f, 5.4f}, {-13.5f, 34.1f, 4}, {-11.5f, 34.1f, 2.8f},
-        {-9.5f, 34.1f, 1.7f}};
+        {-34, 30.11f, 1.64f}, {-33, 30.96f, 3.1f}, {-32, 31.49f, 4.59f}, {-31, 31.77f, 5.88f},
+        {-30, 31.95f, 6.76f}, {-29, 32.07f, 7.32f}, {-28, 32.12f, 7.67f}, {-27, 32.16f, 7.84f},
+        {-26, 32.22f, 7.78f}, {-25, 32.3f, 7.54f}, {-24, 32.42f, 7.25f}, {-23, 32.61f, 6.98f},
+        {-22, 32.83f, 6.75f}, {-21, 33.03f, 6.56f}, {-20, 33.22f, 6.38f}, {-19, 33.44f, 6.16f},
+        {-18, 33.69f, 5.88f}, {-17, 33.86f, 5.57f}, {-16, 33.91f, 5.22f}, {-15, 33.93f, 4.83f},
+        {-14, 33.99f, 4.39f}, {-13, 34.02f, 3.89f}, {-12, 33.98f, 3.28f}, {-11, 33.93f, 2.58f},
+        {-10, 33.91f, 1.83f}};
     const float u = r / 48.0f;
     const auto at = [&](float x, float y) {
       return ImVec2(c.x + x * u * 0.88f, c.y + y * u);
     };
     const ImU32 white = IM_COL32(255, 255, 255, alpha);
     const ImU32 black = IM_COL32(16, 16, 16, alpha);
+    const ImU32 white0 = IM_COL32(255, 255, 255, 0), black0 = IM_COL32(16, 16, 16, 0);
     // The traced rows joined by a Catmull-Rom curve, so the bowl, the stem and
     // the handles are round rather than cornered
     const auto smooth = [](const auto& table, size_t n, size_t col, float y) {
@@ -497,16 +504,17 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
                      (3 * p1 - p0 - 3 * p2 + p3) * t * t * t);
     };
     // Plain quads, not AddQuadFilled: its anti-aliased fringe on every quad
-    // showed as thin grey lines across the trophy
+    // showed as thin grey lines across the trophy. The fringe is drawn only
+    // along the shape's own edges instead (fringe()), one pixel wide.
     const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     const auto quad = [&](const ImVec2& a, const ImVec2& b, const ImVec2& e,
-                          const ImVec2& d, ImU32 col) {
+                          const ImVec2& d, ImU32 ca, ImU32 cb, ImU32 ce, ImU32 cd) {
       const ImDrawIdx i0 = ImDrawIdx(list->_VtxCurrentIdx);
       list->PrimReserve(6, 4);
-      list->PrimWriteVtx(a, uv, col);
-      list->PrimWriteVtx(b, uv, col);
-      list->PrimWriteVtx(e, uv, col);
-      list->PrimWriteVtx(d, uv, col);
+      list->PrimWriteVtx(a, uv, ca);
+      list->PrimWriteVtx(b, uv, cb);
+      list->PrimWriteVtx(e, uv, ce);
+      list->PrimWriteVtx(d, uv, cd);
       list->PrimWriteIdx(i0);
       list->PrimWriteIdx(ImDrawIdx(i0 + 1));
       list->PrimWriteIdx(ImDrawIdx(i0 + 2));
@@ -514,12 +522,30 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
       list->PrimWriteIdx(ImDrawIdx(i0 + 2));
       list->PrimWriteIdx(ImDrawIdx(i0 + 3));
     };
+    // A pixel-wide band outside the edge a-b (outward is to the left of a->b
+    // for side -1, to the right for side 1), fading from col to clear
+    const auto fringe = [&](const ImVec2& a, const ImVec2& b, float side, ImU32 col,
+                            ImU32 col0) {
+      const float dx = b.x - a.x, dy = b.y - a.y, l = std::sqrt(dx * dx + dy * dy);
+      if (l <= 0.0f) return;
+      const ImVec2 n(side * dy / l, -side * dx / l);
+      quad(a, b, ImVec2(b.x + n.x, b.y + n.y), ImVec2(a.x + n.x, a.y + n.y), col, col, col0,
+           col0);
+    };
     const size_t no = std::size(kOutline), nh = std::size(kHole);
     constexpr float kStep = 0.5f;
     for (float y = kOutline[0][0]; y < kOutline[no - 1][0]; y += kStep) {
       const float y1 = std::min(y + kStep, kOutline[no - 1][0]);
       const float w0 = smooth(kOutline, no, 1, y), w1 = smooth(kOutline, no, 1, y1);
-      quad(at(-w0, y), at(w0, y), at(w1, y1), at(-w1, y1), white);
+      quad(at(-w0, y), at(w0, y), at(w1, y1), at(-w1, y1), white, white, white, white);
+      fringe(at(-w0, y), at(-w1, y1), -1.0f, white, white0);
+      fringe(at(w0, y), at(w1, y1), 1.0f, white, white0);
+    }
+    {
+      const float wt = smooth(kOutline, no, 1, kOutline[0][0]),
+                  wb = smooth(kOutline, no, 1, kOutline[no - 1][0]);
+      fringe(at(-wt, kOutline[0][0]), at(wt, kOutline[0][0]), 1.0f, white, white0);
+      fringe(at(wb, kOutline[no - 1][0]), at(-wb, kOutline[no - 1][0]), 1.0f, white, white0);
     }
     for (const float side : {-1.0f, 1.0f}) {
       for (float y = kHole[0][0]; y < kHole[nh - 1][0]; y += kStep) {
@@ -527,8 +553,16 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
         const float m0 = side * smooth(kHole, nh, 1, y), m1 = side * smooth(kHole, nh, 1, y1);
         const float w0 = std::max(0.0f, smooth(kHole, nh, 2, y)),
                     w1 = std::max(0.0f, smooth(kHole, nh, 2, y1));
-        quad(at(m0 - w0, y), at(m0 + w0, y), at(m1 + w1, y1), at(m1 - w1, y1), black);
+        quad(at(m0 - w0, y), at(m0 + w0, y), at(m1 + w1, y1), at(m1 - w1, y1), black, black,
+             black, black);
+        fringe(at(m0 - w0, y), at(m1 - w1, y1), -1.0f, black, black0);
+        fringe(at(m0 + w0, y), at(m1 + w1, y1), 1.0f, black, black0);
       }
+      const float yt = kHole[0][0], yb = kHole[nh - 1][0];
+      const float mt = side * kHole[0][1], wt = kHole[0][2];
+      const float mb = side * kHole[nh - 1][1], wb = kHole[nh - 1][2];
+      fringe(at(mt - wt, yt), at(mt + wt, yt), 1.0f, black, black0);
+      fringe(at(mb + wb, yb), at(mb - wb, yb), 1.0f, black, black0);
     }
   }
 
