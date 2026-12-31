@@ -159,6 +159,18 @@ class VulkanPresenter final : public Presenter {
       const std::function<VkImage(uint32_t width, uint32_t height)>&
           target_for,
       uint32_t& width_out, uint32_t& height_out);
+  // Draws over the blitted image, in the blit's command buffer: given the
+  // image in TRANSFER_DST_OPTIMAL, it returns true when it left the image in
+  // COLOR_ATTACHMENT_OPTIMAL after drawing, false when it drew nothing (the
+  // libretro core's notifications). The blit is a UI submission: the indices
+  // are the UI timeline's, for the immediate drawer.
+  void SetBlitOverlay(
+      std::function<bool(VkCommandBuffer cmd, VkImage image, uint32_t width,
+                         uint32_t height, uint64_t submission_current,
+                         uint64_t submission_completed)>
+          overlay) {
+    blit_overlay_ = std::move(overlay);
+  }
 #endif
 
   void AwaitUISubmissionCompletionFromUIThread(uint64_t submission_index) {
@@ -515,6 +527,9 @@ class VulkanPresenter final : public Presenter {
     VkCommandBuffer direct_cmd = VK_NULL_HANDLE;
   };
   GPUBlitResources gpu_blit_;
+  std::function<bool(VkCommandBuffer, VkImage, uint32_t, uint32_t, uint64_t,
+                     uint64_t)>
+      blit_overlay_;
   void DestroyGPUBlitResources();
   bool CreateGPUBlitResources(uint32_t w, uint32_t h);
 #endif

@@ -59,6 +59,7 @@ DECLARE_path(d3d12_runtime_path);
 DECLARE_path(log_file);  // not on Android, where Xenia logs to logcat
 #endif
 DECLARE_bool(apply_title_update);
+DECLARE_bool(show_achievement_notification);
 DECLARE_string(xma_decoder);
 DECLARE_int32(log_level);
 
@@ -531,7 +532,8 @@ static void vk_destroy_frame(VulkanFrameResources &f) {
     if (!vk_hw) return;
     VkDevice dev = vk_hw->device;
     if (f.image_view)      { vkDestroyImageView(dev, f.image_view, nullptr);   f.image_view = VK_NULL_HANDLE; }
-    if (f.image)           { vkDestroyImage(dev, f.image, nullptr);            f.image = VK_NULL_HANDLE; }
+    if (f.image)           { libretro_vk_overlay_forget_image(f.image);
+                             vkDestroyImage(dev, f.image, nullptr);            f.image = VK_NULL_HANDLE; }
     if (f.image_memory)    { vkFreeMemory(dev, f.image_memory, nullptr);       f.image_memory = VK_NULL_HANDLE; }
     if (f.staging_mapped && f.staging_memory) {
         vkUnmapMemory(dev, f.staging_memory);
@@ -854,8 +856,6 @@ static const char *opt_get(const char *key) {
 // thread, shown by retro_run on RetroArch's screen
 static std::mutex s_notice_mutex;
 static std::string s_notice;
-// Dialog Notifications: whether an answered dialog is shown as one
-static std::atomic<bool> s_dialog_notices{true};
 
 // system/Xenia-Edge, where the core keeps everything (xenia_setup_and_launch)
 static std::filesystem::path xenia_root_dir(void) {
@@ -1086,8 +1086,8 @@ static void apply_core_options(void) {
         cvars::apply_patches = (strcmp(v, "enabled") == 0);
     }
 
-    if ((v = opt_get(XENIA_OPT_DIALOG_NOTICES))) {
-        s_dialog_notices.store(strcmp(v, "disabled") != 0, std::memory_order_relaxed);
+    if ((v = opt_get(XENIA_OPT_ACHIEVEMENT_NOTICES))) {
+        cvars::show_achievement_notification = (strcmp(v, "enabled") == 0);
     }
 
     // License mask (0=None, 1=Full, -1=All)
@@ -1763,9 +1763,17 @@ static bool xenia_setup_and_launch(const char *path) {
         xenia_emulator = std::make_unique<xe::Emulator>(
             cmdline, storage, content, cache);
 
+        // Upstream's dialogs and notifications are drawn into the frame where
+        // it is blitted on the GPU (Vulkan on the frontend's device): the
+        // emulator gets a window and an ImGui drawer, as the standalone's,
+        // and runs its own UI code unchanged. Otherwise none, and the core's
+        // answers without a window stay.
+        const bool with_ui = strcmp(core_state.graphics_backend, "vulkan") == 0 &&
+                             libretro_vk_shared_device_active() &&
+                             libretro_vk_overlay_create();
         xe::X_STATUS status = xenia_emulator->Setup(
-            /*display_window=*/nullptr,
-            /*imgui_drawer=*/nullptr,
+            /*display_window=*/with_ui ? libretro_vk_overlay_window() : nullptr,
+            /*imgui_drawer=*/with_ui ? libretro_vk_overlay_drawer() : nullptr,
             /*require_cpu_backend=*/true,
             /*audio_system_factory=*/
             [](xe::cpu::Processor *processor)
@@ -1846,8 +1854,6 @@ static bool xenia_setup_and_launch(const char *path) {
         // loaded after it go by.
         xe::kernel::xam::xam_message_box_notice =
             [](const std::string &title, const std::string &answer) {
-                if (!s_dialog_notices.load(std::memory_order_relaxed))
-                    return;
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
                 s_notice = title + ": " + answer;
             };
@@ -1969,9 +1975,13 @@ static void xenia_stop_emulator(void) {
         // Not TerminateTitle: it ends the process, RetroArch with it
         if (xenia_emulator->is_title_open())
             xenia_emulator->StopTitleThreads();
+        // Its drawer draws with the presenter, which goes with the emulator
+        libretro_vk_overlay_detach();
         xenia_emulator->Shutdown();
         xenia_emulator.reset();
     }
+    // The window and drawer the emulator was given outlive it
+    libretro_vk_overlay_destroy();
     audio_mixer = nullptr;
     lr_input_driver = nullptr;
     lr_graphics = nullptr;
@@ -2567,6 +2577,11 @@ static void run_stats_end(std::chrono::steady_clock::time_point run_start, doubl
 }
 
 RETRO_API void retro_run(void) {
+    // The UI work upstream posts to its UI thread (this one), and the drawer
+    // on the presenter once there is one
+    if (lr_graphics && lr_graphics->presenter())
+        libretro_vk_overlay_attach(lr_graphics->presenter(), lr_graphics->provider());
+    libretro_vk_overlay_run_ui();
     {
         std::string notice;
         {
