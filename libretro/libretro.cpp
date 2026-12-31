@@ -59,6 +59,7 @@ DECLARE_path(d3d12_runtime_path);
 DECLARE_path(log_file);  // not on Android, where Xenia logs to logcat
 #endif
 DECLARE_bool(apply_title_update);
+DECLARE_bool(show_achievement_notification);
 DECLARE_string(xma_decoder);
 DECLARE_int32(log_level);
 
@@ -855,8 +856,6 @@ static const char *opt_get(const char *key) {
 // thread, shown by retro_run on RetroArch's screen
 static std::mutex s_notice_mutex;
 static std::string s_notice;
-// Dialog Notifications: whether an answered dialog is shown as one
-static std::atomic<bool> s_dialog_notices{true};
 
 // system/Xenia-Edge, where the core keeps everything (xenia_setup_and_launch)
 static std::filesystem::path xenia_root_dir(void) {
@@ -1087,8 +1086,8 @@ static void apply_core_options(void) {
         cvars::apply_patches = (strcmp(v, "enabled") == 0);
     }
 
-    if ((v = opt_get(XENIA_OPT_DIALOG_NOTICES))) {
-        s_dialog_notices.store(strcmp(v, "disabled") != 0, std::memory_order_relaxed);
+    if ((v = opt_get(XENIA_OPT_ACHIEVEMENT_NOTICES))) {
+        cvars::show_achievement_notification = (strcmp(v, "enabled") == 0);
     }
 
     // License mask (0=None, 1=Full, -1=All)
@@ -1855,8 +1854,6 @@ static bool xenia_setup_and_launch(const char *path) {
         // loaded after it go by.
         xe::kernel::xam::xam_message_box_notice =
             [](const std::string &title, const std::string &answer) {
-                if (!s_dialog_notices.load(std::memory_order_relaxed))
-                    return;
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
                 s_notice = title + ": " + answer;
             };
