@@ -15,7 +15,7 @@ systemid = "xbox_360"
 
 # Libretro Features
 database = "Microsoft - Xbox 360"
-supports_no_game = "false"
+supports_no_game = "true"
 savestate = "false"
 savestate_features = "null"
 cheats = "false"
