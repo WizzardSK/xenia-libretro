@@ -306,7 +306,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     const int alpha =
         int(255.0f * std::min(std::min(part, 1.0f - part) * 10.0f, 1.0f));
     if (int(phase) & 1) {
-      DrawTrophy(list, center, ring * 0.58f, alpha);
+      DrawTrophy(list, center, ring * 0.54f, alpha);
     } else {
       // The sphere, a black line of a few pixels inside the ring around it
       DrawSilver(list, center, ring * 0.7f, alpha);
@@ -481,7 +481,7 @@ class AchievementPopup final : public xe::ui::ImGuiGuestNotification {
     constexpr float kArmWidth = 5.5f;  // in 48ths, as the handle's sides were
     const float u = r / 48.0f;
     const auto at = [&](float x, float y) {
-      return ImVec2(c.x + x * u * 0.88f, c.y + y * u);
+      return ImVec2(c.x + x * u * 0.8f, c.y + y * u);
     };
     const ImU32 white = IM_COL32(255, 255, 255, alpha);
     const ImU32 white0 = IM_COL32(255, 255, 255, 0);
