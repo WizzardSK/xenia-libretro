@@ -168,5 +168,25 @@ std::vector<FileInfo> FindFileWithName(const std::filesystem::path& path,
   return filtered_entries;
 }
 
+const FrontendFileSystem* frontend_file_system = nullptr;
+
+bool IsFrontendPath(const std::filesystem::path& path) {
+  if (!frontend_file_system) {
+    return false;
+  }
+  // An RFC 3986 scheme followed by "://"
+  const std::string text = xe::path_to_utf8(path);
+  const char* p = text.c_str();
+  if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z'))) {
+    return false;
+  }
+  ++p;
+  while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+         (*p >= '0' && *p <= '9') || *p == '+' || *p == '-' || *p == '.') {
+    ++p;
+  }
+  return p[0] == ':' && p[1] == '/' && p[2] == '/';
+}
+
 }  // namespace filesystem
 }  // namespace xe

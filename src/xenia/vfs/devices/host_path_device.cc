@@ -35,7 +35,13 @@ HostPathDevice::HostPathDevice(const std::string_view mount_path,
 HostPathDevice::~HostPathDevice() = default;
 
 bool HostPathDevice::Initialize() {
-  if (!std::filesystem::exists(host_path_)) {
+  if (xe::filesystem::IsFrontendPath(host_path_)) {
+    // A frontend's folder (saf://): read through it, never created.
+    if (!xe::filesystem::GetInfo(host_path_)) {
+      XELOGE("Host path does not exist");
+      return false;
+    }
+  } else if (!std::filesystem::exists(host_path_)) {
     if (!read_only_) {
       // Create the path.
       std::filesystem::create_directories(host_path_);

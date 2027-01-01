@@ -14,6 +14,7 @@
 #include <cstring>
 #include <cstdarg>
 #include <filesystem>
+#include <streambuf>
 #include <fstream>
 #include <algorithm>
 #include <atomic>
@@ -29,6 +30,10 @@
 #include "libretro_d3d12.h"
 #endif
 #include "libretro_core_options.h"
+#include "libretro_vfs.h"
+
+// ZArchive's open hook (third_party/CMakeLists.txt), at global scope
+extern std::streambuf* (*zarchive_open_hook)(const std::filesystem::path& path);
 
 // Xenia headers
 #include "xenia/xbox.h"
@@ -54,6 +59,8 @@ DECLARE_path(d3d12_runtime_path);
 DECLARE_path(log_file);  // not on Android, where Xenia logs to logcat
 #endif
 DECLARE_bool(apply_title_update);
+DECLARE_bool(show_achievement_notification);
+DECLARE_bool(achievement_notification_position_by_game);
 DECLARE_string(xma_decoder);
 DECLARE_int32(log_level);
 
@@ -70,7 +77,6 @@ DECLARE_int32(video_standard);
 DECLARE_uint32(kernel_display_gamma_type);
 DECLARE_bool(use_dedicated_xma_thread);
 DECLARE_bool(apply_patches);
-DECLARE_bool(achievement_notification_position_by_game);
 DECLARE_int32(license_mask);
 DECLARE_int32(user_language);
 DECLARE_int32(user_country);
@@ -115,6 +121,7 @@ DECLARE_string(launch_module);
 #include "xenia/kernel/xam/content_manager.h"
 #include "xenia/kernel/xam/xam_content_device.h"
 #include "xenia/kernel/user_module.h"
+#include "third_party/miniaudio/miniaudio.h"
 #include "xenia/kernel/guest_scheduler.h"
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/xam_state.h"
@@ -386,6 +393,116 @@ static void xenia_log(enum retro_log_level level, const char *fmt, ...) {
     core_state.log_cb(level, "[Xenia] %s", buf);
 }
 
+// The last lines of Xenia's log, every level, for the crash report: on
+// Android the whole log goes to logcat only, which testers cannot read
+// without a PC (SecondarySamuel). Fixed buffers, so the crash handler reads
+// them without allocating.
+static constexpr int kCrashLines = 48;
+static char s_crash_lines[kCrashLines][240];
+static std::atomic<unsigned> s_crash_line_next{0};
+
+static void remember_line(const std::string &line) {
+    const unsigned i = s_crash_line_next.fetch_add(1, std::memory_order_relaxed);
+    char *dst = s_crash_lines[i % kCrashLines];
+    const size_t n = std::min(line.size(), sizeof(s_crash_lines[0]) - 1);
+    memcpy(dst, line.data(), n);
+    dst[n] = 0;
+}
+
+// Called by Xenia's signal handler (src/xenia/base/exception_handler_posix.cc)
+// for a fault it does not handle, and by the core's own SIGABRT handler,
+// before the signal goes on to the frontend's handler or the system: the
+// signal, the faulting address, where the code was (module + offset, symbol
+// when exported), the frame-pointer chain, and Xenia's last log lines, into
+// the frontend's log. Not async-signal-safe, but the process is ending.
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#include <signal.h>
+#include <ucontext.h>
+static void crash_where(const char *what, uintptr_t pc) {
+    Dl_info info{};
+    if (pc && dladdr(reinterpret_cast<void *>(pc), &info) && info.dli_fname) {
+        const char *mod = strrchr(info.dli_fname, '/');
+        mod = mod ? mod + 1 : info.dli_fname;
+        if (info.dli_sname)
+            xenia_log(RETRO_LOG_ERROR, "crash: %s %s+0x%llx (%s+0x%llx)\n", what, mod,
+                      (unsigned long long)(pc - (uintptr_t)info.dli_fbase), info.dli_sname,
+                      (unsigned long long)(pc - (uintptr_t)info.dli_saddr));
+        else
+            xenia_log(RETRO_LOG_ERROR, "crash: %s %s+0x%llx\n", what, mod,
+                      (unsigned long long)(pc - (uintptr_t)info.dli_fbase));
+    } else {
+        xenia_log(RETRO_LOG_ERROR, "crash: %s 0x%llx (no module: generated code?)\n", what,
+                  (unsigned long long)pc);
+    }
+}
+
+extern "C" void xe_libretro_crash_report(int sig, siginfo_t *si, void *uctx) {
+    static std::atomic<bool> once{false};
+    if (once.exchange(true) || !core_state.log_cb)
+        return;
+    xenia_log(RETRO_LOG_ERROR, "crash: signal %d (%s), address %p, core %s\n", sig,
+              strsignal(sig), si ? si->si_addr : nullptr, XENIA_LIBRETRO_COMMIT);
+    uintptr_t pc = 0, lr = 0, fp = 0;
+#if defined(__aarch64__) && !defined(__APPLE__)
+    if (uctx) {
+        const mcontext_t &mc = static_cast<ucontext_t *>(uctx)->uc_mcontext;
+        pc = mc.pc;
+        lr = mc.regs[30];
+        fp = mc.regs[29];
+    }
+#elif defined(__x86_64__) && !defined(__APPLE__)
+    if (uctx) {
+        const mcontext_t &mc = static_cast<ucontext_t *>(uctx)->uc_mcontext;
+        pc = mc.gregs[REG_RIP];
+        fp = mc.gregs[REG_RBP];
+    }
+#endif
+    crash_where("pc", pc);
+    if (lr)
+        crash_where("lr", lr);
+    // frame pointers: {previous fp, return address} pairs up the stack
+    for (int i = 0; i < 24 && fp && !(fp & 7); i++) {
+        const uintptr_t *frame = reinterpret_cast<const uintptr_t *>(fp);
+        const uintptr_t next = frame[0], ret = frame[1];
+        if (!ret)
+            break;
+        char what[16];
+        snprintf(what, sizeof(what), "#%d", i);
+        crash_where(what, ret);
+        if (next <= fp || next - fp > (1u << 20))
+            break;
+        fp = next;
+    }
+    const unsigned end = s_crash_line_next.load(std::memory_order_relaxed);
+    const unsigned n = std::min<unsigned>(end, kCrashLines);
+    xenia_log(RETRO_LOG_ERROR, "crash: Xenia's last %u log lines:\n", n);
+    for (unsigned i = end - n; i != end; i++)
+        xenia_log(RETRO_LOG_ERROR, "crash: | %s\n", s_crash_lines[i % kCrashLines]);
+}
+
+static struct sigaction s_prev_abrt;
+static void abort_handler(int sig, siginfo_t *si, void *uctx) {
+    xe_libretro_crash_report(sig, si, uctx);
+    sigaction(SIGABRT, &s_prev_abrt, nullptr);
+    raise(SIGABRT);
+}
+
+static void install_abort_report() {
+    static bool installed = false;
+    if (installed)
+        return;
+    installed = true;
+    struct sigaction sa {};
+    sa.sa_sigaction = abort_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGABRT, &sa, &s_prev_abrt);
+}
+#else
+static void install_abort_report() {}
+#endif
+
 // Xenia's errors and warnings into the frontend's log, so that the one log a
 // tester sends has them; the whole log goes to xenia.log in the save
 // directory. The logger writes a line in pieces - its "!> f:... " prefix, the
@@ -398,6 +515,7 @@ public:
         while ((end = line_.find('\n')) != std::string::npos) {
             const std::string line = line_.substr(0, end);
             line_.erase(0, end + 1);
+            remember_line(line);
             if (line.size() > 1 && line[1] == '>' && (line[0] == '!' || line[0] == 'w'))
                 xenia_log(line[0] == '!' ? RETRO_LOG_ERROR : RETRO_LOG_WARN, "%s\n", line.c_str() + 3);
         }
@@ -431,11 +549,8 @@ static void vk_destroy_frame(VulkanFrameResources &f) {
     if (!vk_hw) return;
     VkDevice dev = vk_hw->device;
     if (f.image_view)      { vkDestroyImageView(dev, f.image_view, nullptr);   f.image_view = VK_NULL_HANDLE; }
-    if (f.image) {
-        libretro_vk_overlay_forget_image(f.image);
-        vkDestroyImage(dev, f.image, nullptr);
-        f.image = VK_NULL_HANDLE;
-    }
+    if (f.image)           { libretro_vk_overlay_forget_image(f.image);
+                             vkDestroyImage(dev, f.image, nullptr);            f.image = VK_NULL_HANDLE; }
     if (f.image_memory)    { vkFreeMemory(dev, f.image_memory, nullptr);       f.image_memory = VK_NULL_HANDLE; }
     if (f.staging_mapped && f.staging_memory) {
         vkUnmapMemory(dev, f.staging_memory);
@@ -759,25 +874,6 @@ static const char *opt_get(const char *key) {
 // thread, shown by retro_run on RetroArch's screen
 static std::mutex s_notice_mutex;
 static std::string s_notice;
-// Earned achievements, where the title wants them and whose they are, for
-// retro_run
-struct EarnedAchievement {
-    std::string text;
-    uint8_t position;
-    uint8_t user_index;
-};
-static std::vector<EarnedAchievement> s_achievements;
-// Dialog Notifications: whether an answered dialog is shown as one
-static std::atomic<bool> s_dialog_notices{true};
-// Achievement Position: the popup's position ID (imgui_notification.h), -1
-// where the game asks
-static std::atomic<int> s_achievement_position{-1};
-// The achievement sound: the user's file decoded to 48 kHz stereo when a game
-// starts, or at an achievement when it was not there yet, and how far it has
-// played; the frontend's thread only
-static std::vector<int16_t> s_chime;
-static size_t s_chime_pos = 0;
-
 static std::string xenia_version_string(uint32_t value) {
     const xe::xex2_version v{value};
     return std::to_string(+v.major) + "." + std::to_string(+v.minor) + "." +
@@ -956,6 +1052,57 @@ static void xenia_title_info(void) {
 // system/Xenia-Edge, where the core keeps everything (xenia_setup_and_launch)
 static std::filesystem::path xenia_root_dir(void) {
     return std::filesystem::path(core_state.system_dir) / "Xenia-Edge";
+}
+
+// Achievement Notification Style: Console draws the console's popup in place of the
+// emulator's (issue #5)
+static std::atomic<bool> s_console_popup{false};
+// Achievement Position: the popup's position ID (imgui_notification.h), -1
+// where the title asks
+static std::atomic<int> s_achievement_position{-1};
+// The achievement sound: the user's file decoded to 48 kHz stereo once, and
+// how far it has played; the frontend's thread only (the emulator's UI
+// thread is retro_run's)
+static std::vector<int16_t> s_chime;
+static size_t s_chime_pos = 0;
+static bool s_chime_tried = false;
+
+// The user's achievement sound: system/Xenia-Edge/achievement.wav, .mp3 or .flac
+static bool chime_load(void) {
+    if (s_chime_tried)
+        return !s_chime.empty();
+    s_chime_tried = true;
+    for (const char *ext : { "wav", "mp3", "flac" }) {
+        const std::filesystem::path path = xenia_root_dir() / (std::string("achievement.") + ext);
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec))
+            continue;
+        ma_decoder_config config = ma_decoder_config_init(ma_format_s16, 2, 48000);
+        ma_uint64 frames = 0;
+        void *pcm = nullptr;
+        const std::string name = xe::path_to_utf8(path);
+        if (ma_decode_file(name.c_str(), &config, &frames, &pcm) != MA_SUCCESS || !pcm) {
+            xenia_log(RETRO_LOG_ERROR, "Achievement sound: %s could not be decoded\n", name.c_str());
+            continue;
+        }
+        frames = std::min<ma_uint64>(frames, 48000 * 10);   // at most 10 s
+        const int16_t *samples = static_cast<const int16_t *>(pcm);
+        s_chime.assign(samples, samples + frames * 2);
+        ma_free(pcm, nullptr);
+        s_chime_pos = s_chime.size();
+        xenia_log(RETRO_LOG_INFO, "Achievement sound: %s, %.1f s\n", name.c_str(), frames / 48000.0);
+        return !s_chime.empty();
+    }
+    return false;
+}
+
+// Mixed into the game's front left and right channels
+static void chime_mix(int16_t *buffer, size_t frames, unsigned channels) {
+    for (size_t f = 0; f < frames && s_chime_pos + 1 < s_chime.size(); f++, s_chime_pos += 2)
+        for (unsigned c = 0; c < 2; c++) {
+            const int mixed = buffer[f * channels + c] + s_chime[s_chime_pos + c];
+            buffer[f * channels + c] = int16_t(std::clamp(mixed, -32768, 32767));
+        }
 }
 
 // No D3D12 device on this Windows machine: the Graphics API option is hidden
@@ -1211,11 +1358,14 @@ static void apply_core_options(void) {
         cvars::apply_patches = (strcmp(v, "enabled") == 0);
     }
 
-    if ((v = opt_get(XENIA_OPT_DIALOG_NOTICES))) {
-        s_dialog_notices.store(strcmp(v, "disabled") != 0, std::memory_order_relaxed);
+    if ((v = opt_get(XENIA_OPT_ACHIEVEMENT_NOTICES))) {
+        cvars::show_achievement_notification = (strcmp(v, "enabled") == 0);
     }
 
-    // The game's position always reaches the core, which picks
+    if ((v = opt_get(XENIA_OPT_ACHIEVEMENT_POPUP)))
+        s_console_popup.store(strcmp(v, "console") == 0, std::memory_order_relaxed);
+
+    // The title's position always reaches the core, which picks
     cvars::achievement_notification_position_by_game = true;
     if ((v = opt_get(XENIA_OPT_ACHIEVEMENT_POSITION))) {
         static const struct { const char *name; int id; } positions[] = {
@@ -1334,48 +1484,6 @@ static void apply_core_options(void) {
 /* ================================================================== */
 /*  Per-frame helpers                                                  */
 /* ================================================================== */
-// The user's achievement sound, decoded once: system/Xenia-Edge/achievement.*
-static bool chime_load(void) {
-    if (!s_chime.empty())
-        return true;
-    for (const char *ext : { "wav", "mp3", "flac" }) {
-        const std::filesystem::path path = xenia_root_dir() / (std::string("achievement.") + ext);
-        std::error_code ec;
-        if (!std::filesystem::exists(path, ec))
-            continue;
-        ma_decoder_config config = ma_decoder_config_init(ma_format_s16, 2, 48000);
-        ma_uint64 frames = 0;
-        void *pcm = nullptr;
-        const std::string name = xe::path_to_utf8(path);
-        if (ma_decode_file(name.c_str(), &config, &frames, &pcm) != MA_SUCCESS || !pcm) {
-            xenia_log(RETRO_LOG_ERROR, "Achievement Sound: %s could not be decoded\n", name.c_str());
-            continue;
-        }
-        // At most 10 s
-        frames = std::min<ma_uint64>(frames, 48000 * 10);
-        const int16_t *samples = static_cast<const int16_t *>(pcm);
-        s_chime.assign(samples, samples + frames * 2);
-        ma_free(pcm, nullptr);
-        xenia_log(RETRO_LOG_INFO, "Achievement Sound: %s, %.1f s\n", name.c_str(), frames / 48000.0);
-        return !s_chime.empty();
-    }
-    xenia_log(RETRO_LOG_INFO, "Achievement Sound: no achievement.wav, .mp3 or .flac to play in %s\n",
-              xe::path_to_utf8(xenia_root_dir()).c_str());
-    return false;
-}
-
-// Mixed into the game's front left and right channels
-static void chime_mix(int16_t *buffer, size_t frames, unsigned channels) {
-    if (s_chime_pos >= s_chime.size())
-        return;
-    for (size_t f = 0; f < frames && s_chime_pos + 1 < s_chime.size(); f++, s_chime_pos += 2) {
-        for (unsigned c = 0; c < 2; c++) {
-            const int mixed = buffer[f * channels + c] + s_chime[s_chime_pos + c];
-            buffer[f * channels + c] = static_cast<int16_t>(std::clamp(mixed, -32768, 32767));
-        }
-    }
-}
-
 static void update_audio(void) {
     if (!core_state.audio_enabled || !core_state.audio_buffer) return;
     if (!audio_mixer || !core_state.audio_batch_cb) return;
@@ -2055,6 +2163,7 @@ static bool xenia_setup_and_launch(const char *path) {
         static bool s_logging_initialized = false;
         if (!s_logging_initialized)
             xe::SetExtraLogSink(std::make_unique<RetroLogSink>());
+        install_abort_report();
 #ifdef _WIN32
         // Direct3D 12's shader validator, dxil.dll, from the core's folder in
         // the system directory rather than beside the frontend's executable
@@ -2079,9 +2188,17 @@ static bool xenia_setup_and_launch(const char *path) {
             cmdline, storage, content, cache);
         xenia_set_launch_handlers();
 
+        // Upstream's dialogs and notifications are drawn into the frame where
+        // it is blitted on the GPU (Vulkan on the frontend's device): the
+        // emulator gets a window and an ImGui drawer, as the standalone's,
+        // and runs its own UI code unchanged. Otherwise none, and the core's
+        // answers without a window stay.
+        const bool with_ui = strcmp(core_state.graphics_backend, "vulkan") == 0 &&
+                             libretro_vk_shared_device_active() &&
+                             libretro_vk_overlay_create();
         xe::X_STATUS status = xenia_emulator->Setup(
-            /*display_window=*/nullptr,
-            /*imgui_drawer=*/nullptr,
+            /*display_window=*/with_ui ? libretro_vk_overlay_window() : nullptr,
+            /*imgui_drawer=*/with_ui ? libretro_vk_overlay_drawer() : nullptr,
             /*require_cpu_backend=*/true,
             /*audio_system_factory=*/
             [](xe::cpu::Processor *processor)
@@ -2188,24 +2305,23 @@ static bool xenia_setup_and_launch(const char *path) {
         // loaded after it go by.
         xe::kernel::xam::xam_message_box_notice =
             [](const std::string &title, const std::string &answer) {
-                if (!s_dialog_notices.load(std::memory_order_relaxed))
-                    return;
                 std::lock_guard<std::mutex> lock(s_notice_mutex);
                 s_notice = title + ": " + answer;
             };
-        // The sound now, so the log says whether there is one to play; at
-        // its end, so it waits for the first achievement
-        s_chime.clear();
-        chime_load();
-        s_chime_pos = s_chime.size();
-        // Achievements: handed to retro_run, which draws the standalone's
-        // popup into the frame or has RetroArch show it, at the position
-        // Achievement Position picks (issue #5)
-        xe::kernel::xam::achievement_earned_notice =
-            [](const std::string &description, uint8_t position, uint8_t user_index) {
+        // An earned achievement, on the emulator's UI thread (retro_run's):
+        // the position Achievement Position picks, and with Achievement
+        // Notification Style on Console the console's popup and the sound (issue #5)
+        xe::kernel::xam::achievement_popup_hook =
+            [](const std::string &description, uint8_t &position, uint8_t user_index) {
                 const int fixed = s_achievement_position.load(std::memory_order_relaxed);
-                std::lock_guard<std::mutex> lock(s_notice_mutex);
-                s_achievements.push_back({description, fixed < 0 ? position : uint8_t(fixed), user_index});
+                if (fixed >= 0)
+                    position = uint8_t(fixed);
+                if (!s_console_popup.load(std::memory_order_relaxed))
+                    return false;
+                if (chime_load())
+                    s_chime_pos = 0;
+                libretro_vk_overlay_console_achievement(description, position, user_index);
+                return true;
             };
         // No window to ask for another disc in: Disc Control answers
         disc::set_notice([](const std::string &text) {
@@ -2342,11 +2458,13 @@ static void xenia_stop_emulator(void) {
         // Not TerminateTitle: it ends the process, RetroArch with it
         if (xenia_emulator->is_title_open())
             xenia_emulator->StopTitleThreads();
-        // Its drawer draws with the presenter
-        libretro_vk_overlay_shutdown();
+        // Its drawer draws with the presenter, which goes with the emulator
+        libretro_vk_overlay_detach();
         xenia_emulator->Shutdown();
         xenia_emulator.reset();
     }
+    // The window and drawer the emulator was given outlive it
+    libretro_vk_overlay_destroy();
     xenia_remove_marked_content();
     audio_mixer = nullptr;
     lr_input_driver = nullptr;
@@ -2410,9 +2528,107 @@ static bool d3d12_available(void) {
 }
 #endif
 
+#if !defined(_WIN32)
+// A .zar at a frontend path: ZArchive reads its file through a std::ifstream,
+// which takes this buffer over the frontend's FILE in place of its own
+// (zarchive_open_hook, compiled into ZArchive by third_party/CMakeLists.txt).
+// ZArchive seeks to each block and reads it whole, so a read bigger than the
+// buffer goes straight to the FILE.
+
+namespace {
+class FrontendStreamBuf final : public std::streambuf {
+public:
+    explicit FrontendStreamBuf(FILE *file) : file_(file) { setg(buffer_, buffer_, buffer_); }
+    ~FrontendStreamBuf() override { fclose(file_); }
+
+protected:
+    int_type underflow() override {
+        if (gptr() < egptr())
+            return traits_type::to_int_type(*gptr());
+        const int64_t at = Position();
+        if (fseeko(file_, at, SEEK_SET) != 0)
+            return traits_type::eof();
+        const size_t got = fread(buffer_, 1, sizeof(buffer_), file_);
+        base_ = at;
+        setg(buffer_, buffer_, buffer_ + got);
+        return got ? traits_type::to_int_type(*gptr()) : traits_type::eof();
+    }
+
+    std::streamsize xsgetn(char *out, std::streamsize count) override {
+        std::streamsize done = std::min<std::streamsize>(count, egptr() - gptr());
+        std::memcpy(out, gptr(), size_t(done));
+        gbump(int(done));
+        if (done == count)
+            return done;
+        if (count - done < std::streamsize(sizeof(buffer_)))
+            return done + std::streambuf::xsgetn(out + done, count - done);
+        const int64_t at = Position();
+        if (fseeko(file_, at, SEEK_SET) != 0)
+            return done;
+        const size_t got = fread(out + done, 1, size_t(count - done), file_);
+        base_ = at + int64_t(got);
+        setg(buffer_, buffer_, buffer_);
+        return done + std::streamsize(got);
+    }
+
+    pos_type seekoff(off_type offset, std::ios_base::seekdir dir, std::ios_base::openmode) override {
+        int64_t at;
+        if (dir == std::ios_base::beg)
+            at = offset;
+        else if (dir == std::ios_base::cur)
+            at = Position() + offset;
+        else {
+            if (fseeko(file_, 0, SEEK_END) != 0)
+                return pos_type(off_type(-1));
+            at = int64_t(ftello(file_)) + offset;
+        }
+        if (at < 0)
+            return pos_type(off_type(-1));
+        if (at >= base_ && at <= base_ + (egptr() - eback()))
+            setg(eback(), eback() + (at - base_), egptr());
+        else {
+            base_ = at;
+            setg(buffer_, buffer_, buffer_);
+        }
+        return pos_type(off_type(at));
+    }
+
+    pos_type seekpos(pos_type position, std::ios_base::openmode which) override {
+        return seekoff(off_type(position), std::ios_base::beg, which);
+    }
+
+private:
+    int64_t Position() const { return base_ + (gptr() - eback()); }
+
+    FILE *file_;
+    int64_t base_ = 0;  // the file offset of eback()
+    char buffer_[64 * 1024];
+};
+
+std::streambuf *OpenZarchiveFromFrontend(const std::filesystem::path &path) {
+    if (!xe::filesystem::IsFrontendPath(path))
+        return nullptr;
+    FILE *file = xenia_vfs_open(path.string().c_str(), "rb");
+    return file ? new FrontendStreamBuf(file) : nullptr;
+}
+}  // namespace
+#endif
+
 RETRO_API void retro_set_environment(retro_environment_t cb) {
     core_state.environ_cb = cb;
     disc::set_environment(cb);
+    // Content at a path only RetroArch can open (Android's saf://) is read
+    // through its VFS
+#if !defined(_WIN32)
+    static const xe::filesystem::FrontendFileSystem frontend_file_system = {
+        xenia_vfs_open, xenia_vfs_stat, xenia_vfs_list};
+    if (xenia_vfs_init(cb)) {
+        xe::filesystem::frontend_file_system = &frontend_file_system;
+        zarchive_open_hook = OpenZarchiveFromFrontend;
+    }
+#else
+    xenia_vfs_init(cb);
+#endif
 
     struct retro_log_callback log_cb;
     if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_cb)) {
@@ -2900,32 +3116,17 @@ static void run_stats_end(std::chrono::steady_clock::time_point run_start, doubl
 RETRO_API void retro_run(void) {
     if (s_launch_pending.load())
         xenia_do_pending_launch();
+    // The UI work upstream posts to its UI thread (this one), and the drawer
+    // on the presenter once there is one
+    if (lr_graphics && lr_graphics->presenter())
+        libretro_vk_overlay_attach(lr_graphics->presenter(), lr_graphics->provider());
+    libretro_vk_overlay_run_ui();
     {
         std::string notice;
-        std::vector<EarnedAchievement> achievements;
         {
             std::lock_guard<std::mutex> lock(s_notice_mutex);
             notice.swap(s_notice);
-            achievements.swap(s_achievements);
         }
-        // The standalone's popup drawn into the frame, where the frame is
-        // blitted on the GPU; RetroArch's message otherwise
-        // The achievement sound, from the start for each one
-        if (!achievements.empty() && chime_load()) {
-            s_chime_pos = 0;
-            xenia_log(RETRO_LOG_INFO, "Achievement Sound: playing\n");
-        }
-        for (const auto &a : achievements) {
-            if (libretro_vk_shared_device_active() && lr_graphics &&
-                lr_graphics->presenter() &&
-                libretro_vk_overlay_init(lr_graphics->presenter(),
-                                         lr_graphics->provider())) {
-                libretro_vk_overlay_achievement(a.text, a.position, a.user_index);
-            } else {
-                notice = "Achievement unlocked: " + a.text;
-            }
-        }
-        libretro_vk_overlay_run_ui();
         if (!notice.empty()) {
             struct retro_message msg = { notice.c_str(), 240 };
             core_state.environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);

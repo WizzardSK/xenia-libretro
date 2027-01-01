@@ -82,6 +82,24 @@ std::string ReadAllText(const std::filesystem::path& path);
 // This behaves like fopen and the returned handle can be used with stdio.
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode);
 
+// Paths with a scheme ("saf://..." from Android's storage access) that only a
+// libretro frontend can open, through its VFS. A core sets it on POSIX; then
+// OpenFile, FileHandle::OpenExisting (read only), GetInfo and ListFiles take
+// such paths through it. Unset, they are paths as any other.
+struct FrontendFileSystem {
+  FILE* (*open)(const char* path, const char* mode);
+  // False when there is nothing at the path.
+  bool (*stat)(const char* path, bool* is_directory, uint64_t* size);
+  // Calls |entry| for each entry of a directory; false when it can't be read.
+  bool (*list)(const char* path, void* context,
+               void (*entry)(void* context, const char* name,
+                             bool is_directory, uint64_t size));
+};
+extern const FrontendFileSystem* frontend_file_system;
+
+// Whether |path| goes through frontend_file_system.
+bool IsFrontendPath(const std::filesystem::path& path);
+
 // Wrapper for the 64-bit version of fseek, returns true on success.
 bool Seek(FILE* file, int64_t offset, int origin);
 

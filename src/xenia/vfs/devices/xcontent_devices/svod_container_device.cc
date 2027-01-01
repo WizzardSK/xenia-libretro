@@ -38,7 +38,7 @@ SvodContainerDevice::~SvodContainerDevice() {}
 SvodContainerDevice::Result SvodContainerDevice::LoadHostFiles() {
   std::filesystem::path data_fragment_path = host_path_;
   data_fragment_path += ".data";
-  if (!std::filesystem::exists(data_fragment_path)) {
+  if (!xe::filesystem::GetInfo(data_fragment_path)) {
     XELOGE("STFS container is multi-file, but path {} does not exist.",
            xe::strip_pii(xe::path_to_utf8(data_fragment_path)));
     return Result::kFileMismatch;
@@ -68,9 +68,9 @@ SvodContainerDevice::Result SvodContainerDevice::LoadHostFiles() {
     // target size is what counts, so size the path then.
     uintmax_t fragment_size = fragment.total_size;
     if (!fragment_size) {
-      std::error_code ec;
-      fragment_size = std::filesystem::file_size(path, ec);
-      if (ec) {
+      const auto info = xe::filesystem::GetInfo(path);
+      fragment_size = info ? info->total_size : 0;
+      if (!info) {
         XELOGI("Failed to size SVOD file {}.",
                xe::strip_pii(xe::path_to_utf8(path)));
         return Result::kReadError;

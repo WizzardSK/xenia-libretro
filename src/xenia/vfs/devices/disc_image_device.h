@@ -13,8 +13,8 @@
 #include <memory>
 #include <string>
 
-#include "xenia/base/mapped_memory.h"
 #include "xenia/vfs/device.h"
+#include "xenia/vfs/disc_source.h"
 
 namespace xe {
 namespace vfs {
@@ -40,7 +40,7 @@ class DiscImageDevice : public Device {
   uint32_t component_name_max_length() const override { return 255; }
 
   uint32_t total_allocation_units() const override {
-    return uint32_t(mmap_->size() / sectors_per_allocation_unit() /
+    return uint32_t(source_->size() / sectors_per_allocation_unit() /
                     bytes_per_sector());
   }
   uint32_t available_allocation_units() const override { return 0; }
@@ -59,10 +59,9 @@ class DiscImageDevice : public Device {
   std::string name_;
   std::filesystem::path host_path_;
   std::unique_ptr<Entry> root_entry_;
-  std::unique_ptr<MappedMemory> mmap_;
+  std::unique_ptr<DiscSource> source_;
 
   typedef struct {
-    uint8_t* ptr;
     size_t size;         // Size (bytes) of total image.
     size_t game_offset;  // Offset (bytes) of game partition.
     size_t root_sector;  // Offset (sector) of root.
@@ -72,9 +71,9 @@ class DiscImageDevice : public Device {
   } ParseState;
 
   Error Verify(ParseState* state);
-  bool VerifyMagic(ParseState* state, size_t offset);
-  Error ReadAllEntries(ParseState* state, const uint8_t* root_buffer);
-  bool ReadEntry(ParseState* state, const uint8_t* buffer,
+  Error ReadAllEntries(ParseState* state);
+  // |buffer| is a directory's |buffer_size| bytes, read from the image.
+  bool ReadEntry(ParseState* state, const uint8_t* buffer, size_t buffer_size,
                  uint32_t entry_ordinal, DiscImageEntry* parent);
 };
 

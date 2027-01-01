@@ -92,6 +92,9 @@ class ImGuiDrawer : public WindowInputListener, public UIDrawer {
   float GetTitleFontSize() const { return font_size_ + kTitleFontSizeIncrease; }
 
   bool HasOpenDialogs() const { return !dialogs_.empty(); }
+  bool HasAnythingToDraw() const {
+    return !dialogs_.empty() || !notifications_.empty();
+  }
   void LoadInputSystem(hid::InputSystem* input_system);
 
   // Post a callback to be executed after the current frame completes
@@ -129,9 +132,6 @@ class ImGuiDrawer : public WindowInputListener, public UIDrawer {
   void SwitchToPhysicalMouseAndUpdateMousePosition(const MouseEvent& e);
 
   bool IsDrawingDialogs() const { return dialog_loop_next_index_ != SIZE_MAX; }
-  bool HasAnythingToDraw() const {
-    return !dialogs_.empty() || !notifications_.empty();
-  }
   void ResetFrameTimeIfIdle();
   void DetachIfLastWindowRemoved();
   void UpdateGamepads();

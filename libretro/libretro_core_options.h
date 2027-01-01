@@ -48,7 +48,8 @@ struct xenia_core_state;
 // Core option keys ??? Emulation
 #define XENIA_OPT_TITLE_UPDATES         "xenia_title_updates"
 #define XENIA_OPT_APPLY_PATCHES         "xenia_apply_patches"
-#define XENIA_OPT_DIALOG_NOTICES        "xenia_dialog_notifications"
+#define XENIA_OPT_ACHIEVEMENT_NOTICES   "xenia_show_achievement_notification"
+#define XENIA_OPT_ACHIEVEMENT_POPUP     "xenia_achievement_popup"
 #define XENIA_OPT_ACHIEVEMENT_POSITION  "xenia_achievement_position"
 #define XENIA_OPT_LICENSE_MASK          "xenia_license_mask"
 #define XENIA_OPT_USER_LANGUAGE         "xenia_user_language"
@@ -482,10 +483,10 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "enabled"
     },
     {
-        "xenia_dialog_notifications",
-        "Dialog Notifications",
-        "Dialog Notifications",
-        "A system dialog a game opens (a message box with buttons) has no window in the core, so the core answers it and shows the dialog's title and the answer given as a notification. Disabled hides those notifications; the dialogs are answered the same, and Xenia's log still records them.",
+        "xenia_show_achievement_notification",
+        "Show Achievement Notification",
+        "Show Achievement Notification",
+        "Show a notification on screen when an achievement is unlocked.",
         NULL,
         "Emulation",
         {
@@ -495,14 +496,25 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         },
         "enabled"
     },
-    /* Per title, where standalone's default puts it at the bottom center: the console
-     * shows it where the title asks, the bottom center when it asks for nothing (Shoegzer,
-     * issue #5) */
+    {
+        "xenia_achievement_popup",
+        "Achievement Notification Style",
+        "Achievement Notification Style",
+        "How achievements are displayed when awarded. Legacy: same as standalone Xenia-Edge. Console: similar to the original experience with more accurate visuals; quarters highlighted in accordance with the awarded player; and a sound that plays from system/Xenia-Edge/achievement.[mp3|flac|wav].",
+        NULL,
+        "Emulation",
+        {
+            { "xenia_edge", "Legacy (Standalone)" },
+            { "console", "Console (Core)" },
+            { NULL, NULL }
+        },
+        "xenia_edge"
+    },
     {
         "xenia_achievement_position",
         "Achievement Position",
         "Achievement Position",
-        "The location of the achievement notification. Under Vulkan, this will look similar to the console's notification. The \"Per Title\" option will display the notification wherever the title asks for it, but will default to the bottom-center if it doesn't specify.",
+        "The location of the achievement notification. The \"Per Title\" option will display the notification wherever the title asks for it, but will default to the bottom-center if it doesn't specify.",
         NULL,
         "Emulation",
         {

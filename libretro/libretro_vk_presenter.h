@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 
 // Forward declare
 namespace xe {
@@ -55,23 +56,38 @@ void libretro_vk_set_shared_queue_lock(void (*lock)(void* user),
 
 // The guest output blitted into an image of RetroArch's frame (shared device
 // only); target_for gets the size and gives the image.
-// Notifications drawn into the frame: the standalone's ImGui popups over the
-// guest output of the blit above (shared device only). All from RetroArch's
-// thread, which is their UI thread.
+// Upstream's ImGui dialogs and notifications (sign-in, profiles, message
+// boxes, the keyboard, achievements...) drawn over the guest output of the
+// blit below, in the frame's centre or where upstream places them (shared
+// device only). All from RetroArch's thread, which is their UI thread.
 namespace xe {
-namespace ui { class GraphicsProvider; }
-}
-#include <string>
-bool libretro_vk_overlay_init(xe::ui::Presenter* presenter,
-                              xe::ui::GraphicsProvider* provider);
-void libretro_vk_overlay_achievement(const std::string& description,
-                                     uint8_t position, uint8_t user_index);
-// The drawer's deferred UI work, once a frame
+namespace ui {
+class GraphicsProvider;
+class ImGuiDrawer;
+class Window;
+}  // namespace ui
+}  // namespace xe
+// The window and drawer the emulator is given, before its Setup
+bool libretro_vk_overlay_create();
+xe::ui::Window* libretro_vk_overlay_window();
+xe::ui::ImGuiDrawer* libretro_vk_overlay_drawer();
+// Achievement Popup set to Console: an earned achievement as the console shows
+// it, at a popup position ID (imgui_notification.h); on the UI thread
+void libretro_vk_overlay_console_achievement(const std::string& description,
+                                             uint8_t position,
+                                             uint8_t user_index);
+// Once the presenter is there: draws with it from then on
+bool libretro_vk_overlay_attach(xe::ui::Presenter* presenter,
+                                xe::ui::GraphicsProvider* provider);
+// The UI thread's work posted by upstream, once a frame
 void libretro_vk_overlay_run_ui();
 // Before an image of the frame is destroyed
 void libretro_vk_overlay_forget_image(VkImage image);
-// Before the emulator (and its presenter) goes
-void libretro_vk_overlay_shutdown();
+// Before the presenter goes
+void libretro_vk_overlay_detach();
+// After the emulator is gone
+void libretro_vk_overlay_destroy();
+
 
 bool libretro_vk_blit_guest_output(
     xe::ui::Presenter* presenter,

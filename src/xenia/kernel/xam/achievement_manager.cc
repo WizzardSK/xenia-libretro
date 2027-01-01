@@ -38,9 +38,8 @@ namespace xe {
 namespace kernel {
 namespace xam {
 
-std::function<void(const std::string&, uint8_t position, uint8_t user_index)>
-    achievement_earned_notice;
-
+std::function<bool(const std::string&, uint8_t&, uint8_t)>
+    achievement_popup_hook;
 
 AchievementManager::AchievementManager() {
   default_achievements_backend_ = std::make_unique<GpdAchievementBackend>();
@@ -159,33 +158,37 @@ void AchievementManager::ShowAchievementEarnedNotification(
       fmt::format("{}G - {}", achievement->gamerscore,
                   xe::to_utf8(achievement->achievement_name));
 
-  // Use game-specified position if enabled, otherwise default to center-bottom
-  const uint8_t position = cvars::achievement_notification_position_by_game
-                               ? kernel_state()->notification_position_
-                               : 2;
-
   const Emulator* emulator = kernel_state()->emulator();
   if (!emulator->display_window() || !emulator->imgui_drawer()) {
     // No window to show it in (the libretro core): logged only. Reaching
     // for the window's app context crashed the title's thread at the first
     // achievement (NNshi, Mushihimesama Futari).
     XELOGI("Achievement earned: {}", description);
-    if (achievement_earned_notice) {
-      achievement_earned_notice(description, position, user_index);
-    }
     return;
   }
   ui::WindowedAppContext& app_context =
       emulator->display_window()->app_context();
   ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
 
-  app_context.CallInUIThread([imgui_drawer, description, position]() {
+  // Use game-specified position if enabled, otherwise default to center-bottom
+  const uint8_t position = cvars::achievement_notification_position_by_game
+                               ? kernel_state()->notification_position_
+                               : 2;
+
+  app_context.CallInUIThread([imgui_drawer, description, position,
+                              user_index]() {
+    uint8_t popup_position = position;
+    if (achievement_popup_hook != nullptr) {
+      if (achievement_popup_hook(description, popup_position, user_index)) {
+        return;
+      }
+    }
     // Play achievement sound
     ui::AudioHelper::Instance().PlayAchievementSound();
 
     // Show notification
     new ui::AchievementNotificationWindow(imgui_drawer, "Achievement unlocked",
-                                          description, 0, position);
+                                          description, 0, popup_position);
   });
 }
 

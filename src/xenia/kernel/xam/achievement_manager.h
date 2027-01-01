@@ -193,13 +193,13 @@ class AchievementBackendInterface {
                                    const Achievement* achievement) = 0;
 };
 
-// Without a window (the libretro core): an earned achievement, as
-// "<gamerscore>G - <name>", to show on the frontend's screen. Set by the
-// core; called from the title's thread. user_index is the player's, or not
-// below XUserMaxUserCount when it isn't known.
-extern std::function<void(const std::string&, uint8_t position,
+// The libretro core: called on the UI thread before the popup is shown, with
+// the position it is shown at (which it may change) and the earning player's
+// index (not below XUserMaxUserCount when it isn't known); returns true when
+// it showed the achievement itself, in place of the standalone's popup.
+extern std::function<bool(const std::string& description, uint8_t& position,
                           uint8_t user_index)>
-    achievement_earned_notice;
+    achievement_popup_hook;
 
 class AchievementManager {
  public:

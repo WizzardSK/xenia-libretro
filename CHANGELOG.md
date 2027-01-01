@@ -2,6 +2,10 @@
 
 What changed in the libretro core of this fork, newest first. Changes that come with a merge of upstream Xenia Edge are in upstream's own history; a merge is noted here with the upstream commit it brought in.
 
+## January 2027
+
+- Achievements (Vulkan): Achievement Notification Style, Console (Core), shows an unlocked achievement as the console does (a grey pill, a ring of four quarters with the earning player's lit green, and a trophy) in place of Xenia Edge's own notification; Achievement Position places either one where the title asks or at a fixed corner, edge or the center; with Console an achievement.wav, .mp3 or .flac in system/Xenia-Edge plays with it, mixed into the game's sound (issue #5, Shoegzer).
+
 ## December 2026
 
 - Achievements: the popup looks like the console's (Vulkan): a grey pill with the quarter of the player who earned it in green, and an X on a silver disc and a trophy that take turns every second; the gaps between the quarters are straight-sided. The quarters and the X are shaded as if lit from the top left, and the trophy's outline is one curve: a round bowl narrowing into the stem, which flares out into the foot. Core options > Emulation has Achievement Position: Per Title (the default; where the game asks, the bottom center when it asks for nothing) or a fixed corner, edge or the center. `achievement.wav` (or .mp3, .flac) in system/Xenia-Edge plays with the game's sound when an achievement is earned, and only then; without the file nothing plays (issue #5).
@@ -15,6 +19,8 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 - Achievements: an earned one is shown by RetroArch ("Achievement unlocked: 10G - <name>"); the standalone's popup needs its window, which the core does not have (issue #5).
 - At the start RetroArch shows the game's Title ID, Media ID and version, with the disc's version when a title update is applied, and the number of DLC packages installed for it; the log lists their names (issue #5).
 - Start Core without content starts the dashboard of the installed system files (system/Xenia-Edge/system/flash/dash.xex, as standalone's Tools > Install System Files puts it), as standalone's Start Dashboard (issue #5).
+- Linux, Android and macOS: when the core crashes, RetroArch's log gets a crash report: the signal and faulting address, where the code was (library and offset, the function when it is exported), the call chain, and Xenia's last 48 log lines of every level. On Android Xenia's own log goes only to the system log, which a tester can read only from a PC (SecondarySamuel).
+- Android: games in a folder RetroArch reaches through Android's storage access (an SD card, a saf:// path) start: disc images (`.iso`, original Xbox ones too), executables (`.xex` with the game's folder) STFS/GOD packages and `.zar` archives are read through RetroArch's VFS. Until now the launch failed and RetroArch stopped responding (SecondarySamuel).
 - Windows builds from the libretro buildbot build again: the music from host media apps that Xenia Edge 20261208.0 brought needs C++/WinRT headers, which the buildbot's Windows toolchain lacks, so those builds go without it (as on Linux, Android and macOS). The Windows builds from this repository's own CI keep it.
 
 ## November 2026

@@ -35,7 +35,10 @@ class HostPathEntry : public Entry {
 
   X_STATUS Open(uint32_t desired_access, File** out_file) override;
 
-  bool can_map() const override { return true; }
+  // A frontend's file (saf://) is read, not mapped.
+  bool can_map() const override {
+    return !xe::filesystem::IsFrontendPath(host_path_);
+  }
   std::unique_ptr<MappedMemory> OpenMapped(MappedMemory::Mode mode,
                                            size_t offset,
                                            size_t length) override;
