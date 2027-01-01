@@ -10,6 +10,7 @@
 #ifndef XENIA_KERNEL_XAM_ACHIEVEMENT_MANAGER_H_
 #define XENIA_KERNEL_XAM_ACHIEVEMENT_MANAGER_H_
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -192,6 +193,14 @@ class AchievementBackendInterface {
                                    const Achievement* achievement) = 0;
 };
 
+// The libretro core: called on the UI thread before the popup is shown, with
+// the position it is shown at (which it may change) and the earning player's
+// index (not below XUserMaxUserCount when it isn't known); returns true when
+// it showed the achievement itself, in place of the standalone's popup.
+extern std::function<bool(const std::string& description, uint8_t& position,
+                          uint8_t user_index)>
+    achievement_popup_hook;
+
 class AchievementManager {
  public:
   AchievementManager();
@@ -215,7 +224,8 @@ class AchievementManager {
 
  private:
   bool DoesAchievementExist(const uint32_t achievement_id) const;
-  void ShowAchievementEarnedNotification(const Achievement* achievement) const;
+  void ShowAchievementEarnedNotification(const Achievement* achievement,
+                                         uint8_t user_index) const;
 
   // This contains all backends with exception of default storage.
   std::vector<std::unique_ptr<AchievementBackendInterface>>

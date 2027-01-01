@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 
 // Forward declare
 namespace xe {
@@ -70,6 +71,11 @@ class Window;
 bool libretro_vk_overlay_create();
 xe::ui::Window* libretro_vk_overlay_window();
 xe::ui::ImGuiDrawer* libretro_vk_overlay_drawer();
+// Achievement Popup set to Console: an earned achievement as the console shows
+// it, at a popup position ID (imgui_notification.h); on the UI thread
+void libretro_vk_overlay_console_achievement(const std::string& description,
+                                             uint8_t position,
+                                             uint8_t user_index);
 // Once the presenter is there: draws with it from then on
 bool libretro_vk_overlay_attach(xe::ui::Presenter* presenter,
                                 xe::ui::GraphicsProvider* provider);

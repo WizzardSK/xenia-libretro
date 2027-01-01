@@ -38,6 +38,9 @@ namespace xe {
 namespace kernel {
 namespace xam {
 
+std::function<bool(const std::string&, uint8_t&, uint8_t)>
+    achievement_popup_hook;
+
 AchievementManager::AchievementManager() {
   default_achievements_backend_ = std::make_unique<GpdAchievementBackend>();
 
@@ -89,7 +92,10 @@ void AchievementManager::EarnAchievement(const uint64_t xuid,
     // Something went really wrong!
     return;
   }
-  ShowAchievementEarnedNotification(&achievement.value());
+  ShowAchievementEarnedNotification(
+      &achievement.value(),
+      kernel_state()->xam_state()->profile_manager()->GetUserIndexAssignedToProfile(
+          xuid));
 }
 
 void AchievementManager::LoadTitleAchievements(const uint64_t xuid) const {
@@ -147,7 +153,7 @@ bool AchievementManager::DoesAchievementExist(
 }
 
 void AchievementManager::ShowAchievementEarnedNotification(
-    const Achievement* achievement) const {
+    const Achievement* achievement, uint8_t user_index) const {
   const std::string description =
       fmt::format("{}G - {}", achievement->gamerscore,
                   xe::to_utf8(achievement->achievement_name));
@@ -169,7 +175,12 @@ void AchievementManager::ShowAchievementEarnedNotification(
                                ? kernel_state()->notification_position_
                                : 2;
 
-  app_context.CallInUIThread([imgui_drawer, description, position]() {
+  app_context.CallInUIThread([imgui_drawer, description, position,
+                              user_index]() mutable {
+    if (achievement_popup_hook &&
+        achievement_popup_hook(description, position, user_index)) {
+      return;
+    }
     // Play achievement sound
     ui::AudioHelper::Instance().PlayAchievementSound();
 

@@ -2,6 +2,10 @@
 
 What changed in the libretro core of this fork, newest first. Changes that come with a merge of upstream Xenia Edge are in upstream's own history; a merge is noted here with the upstream commit it brought in.
 
+## January 2027
+
+- Achievements (Vulkan): Achievement Popup Style shows an unlocked achievement as the console does (a grey pill, a ring of four quarters with the earning player's lit green, and a trophy) in place of Xenia Edge's own notification; Achievement Position places either one where the title asks or at a fixed corner, edge or the center; an achievement.wav, .mp3 or .flac in system/Xenia-Edge plays with it, mixed into the game's sound (issue #5, Shoegzer).
+
 ## December 2026
 
 - Linux, Android and macOS: when the core crashes, RetroArch's log gets a crash report: the signal and faulting address, where the code was (library and offset, the function when it is exported), the call chain, and Xenia's last 48 log lines of every level. On Android Xenia's own log goes only to the system log, which a tester can read only from a PC (SecondarySamuel).

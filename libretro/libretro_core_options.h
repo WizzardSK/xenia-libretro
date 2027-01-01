@@ -49,6 +49,8 @@ struct xenia_core_state;
 #define XENIA_OPT_TITLE_UPDATES         "xenia_title_updates"
 #define XENIA_OPT_APPLY_PATCHES         "xenia_apply_patches"
 #define XENIA_OPT_ACHIEVEMENT_NOTICES   "xenia_show_achievement_notification"
+#define XENIA_OPT_ACHIEVEMENT_POPUP     "xenia_achievement_popup"
+#define XENIA_OPT_ACHIEVEMENT_POSITION  "xenia_achievement_position"
 #define XENIA_OPT_LICENSE_MASK          "xenia_license_mask"
 #define XENIA_OPT_USER_LANGUAGE         "xenia_user_language"
 #define XENIA_OPT_USER_COUNTRY          "xenia_user_country"
@@ -491,6 +493,42 @@ struct retro_core_option_v2_definition option_defs_us[] = {
             { NULL, NULL }
         },
         "enabled"
+    },
+    {
+        "xenia_achievement_popup",
+        "Achievement Popup Style",
+        "Achievement Popup Style",
+        "How an unlocked achievement is shown (Vulkan). Xenia Edge: the emulator's own notification. Console: a grey pill with a ring of four quarters, the earning player's lit green, and a trophy. A sound plays with either when system/Xenia-Edge holds an achievement.wav, .mp3 or .flac.",
+        NULL,
+        "Emulation",
+        {
+            { "xenia_edge", "Xenia Edge" },
+            { "console", "Console" },
+            { NULL, NULL }
+        },
+        "xenia_edge"
+    },
+    {
+        "xenia_achievement_position",
+        "Achievement Position",
+        "Achievement Position",
+        "Where the achievement notification is shown. Per Title: wherever the title asks for it, the bottom center if it doesn't say.",
+        NULL,
+        "Emulation",
+        {
+            { "game", "Per Title" },
+            { "bottom_center", "Bottom Center" },
+            { "top_center", "Top Center" },
+            { "center", "Center" },
+            { "top_left", "Top Left" },
+            { "left", "Left" },
+            { "bottom_left", "Bottom Left" },
+            { "top_right", "Top Right" },
+            { "right", "Right" },
+            { "bottom_right", "Bottom Right" },
+            { NULL, NULL }
+        },
+        "game"
     },
     /* Full, where standalone's default is None: Xenia's own description calls the first license
      * generally the full version of an Xbox Live Arcade title, which otherwise runs as its trial;
