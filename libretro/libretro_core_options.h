@@ -496,14 +496,14 @@ struct retro_core_option_v2_definition option_defs_us[] = {
     },
     {
         "xenia_achievement_popup",
-        "Achievement Popup Style",
-        "Achievement Popup Style",
-        "How an unlocked achievement is shown (Vulkan). Xenia Edge: the emulator's own notification. Console: a grey pill with a ring of four quarters, the earning player's lit green, and a trophy. A sound plays with either when system/Xenia-Edge holds an achievement.wav, .mp3 or .flac.",
+        "Achievement Notification Style",
+        "Achievement Notification Style",
+        "How achievements are displayed when awarded. Legacy: same as standalone Xenia-Edge. Console: similar to the original experience with more accurate visuals; quarters highlighted in accordance with the awarded player; and a sound that plays from system/Xenia-Edge/achievement.[mp3|flac|wav].",
         NULL,
         "Emulation",
         {
-            { "xenia_edge", "Xenia Edge" },
-            { "console", "Console" },
+            { "xenia_edge", "Legacy (Standalone)" },
+            { "console", "Console (Core)" },
             { NULL, NULL }
         },
         "xenia_edge"

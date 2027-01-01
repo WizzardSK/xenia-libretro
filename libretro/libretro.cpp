@@ -865,7 +865,7 @@ static std::filesystem::path xenia_root_dir(void) {
     return std::filesystem::path(core_state.system_dir) / "Xenia-Edge";
 }
 
-// Achievement Popup Style: Console draws the console's popup in place of the
+// Achievement Notification Style: Console draws the console's popup in place of the
 // emulator's (issue #5)
 static std::atomic<bool> s_console_popup{false};
 // Achievement Position: the popup's position ID (imgui_notification.h), -1
@@ -1932,17 +1932,17 @@ static bool xenia_setup_and_launch(const char *path) {
                 s_notice = title + ": " + answer;
             };
         // An earned achievement, on the emulator's UI thread (retro_run's):
-        // the sound, the position Achievement Position picks, and the
-        // console's popup when Achievement Popup Style asks for it (issue #5)
+        // the position Achievement Position picks, and with Achievement
+        // Notification Style on Console the console's popup and the sound (issue #5)
         xe::kernel::xam::achievement_popup_hook =
             [](const std::string &description, uint8_t &position, uint8_t user_index) {
-                if (chime_load())
-                    s_chime_pos = 0;
                 const int fixed = s_achievement_position.load(std::memory_order_relaxed);
                 if (fixed >= 0)
                     position = uint8_t(fixed);
                 if (!s_console_popup.load(std::memory_order_relaxed))
                     return false;
+                if (chime_load())
+                    s_chime_pos = 0;
                 libretro_vk_overlay_console_achievement(description, position, user_index);
                 return true;
             };
