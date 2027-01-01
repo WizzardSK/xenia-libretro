@@ -176,17 +176,19 @@ void AchievementManager::ShowAchievementEarnedNotification(
                                : 2;
 
   app_context.CallInUIThread([imgui_drawer, description, position,
-                              user_index]() mutable {
-    if (achievement_popup_hook &&
-        achievement_popup_hook(description, position, user_index)) {
-      return;
+                              user_index]() {
+    uint8_t popup_position = position;
+    if (achievement_popup_hook != nullptr) {
+      if (achievement_popup_hook(description, popup_position, user_index)) {
+        return;
+      }
     }
     // Play achievement sound
     ui::AudioHelper::Instance().PlayAchievementSound();
 
     // Show notification
     new ui::AchievementNotificationWindow(imgui_drawer, "Achievement unlocked",
-                                          description, 0, position);
+                                          description, 0, popup_position);
   });
 }
 
